@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <q-page class="q-pa-lg bg-slate-900 text-white min-h-screen">
     <!-- Page Header -->
     <div class="row items-center justify-between q-mb-lg">
@@ -93,13 +93,21 @@
                   dark
                   v-model="config.authType"
                   val="pat"
-                  label="Personal Access Token (PAT)"
+                  :label="
+                    config.provider === 'bitbucket'
+                      ? 'Personal Token / App Password'
+                      : 'Personal Access Token (PAT)'
+                  "
                 />
                 <q-radio
                   dark
                   v-model="config.authType"
                   val="oauth"
-                  label="OAuth Web App"
+                  :label="
+                    config.provider === 'bitbucket'
+                      ? 'Bitbucket OAuth 2.0'
+                      : 'OAuth Web App'
+                  "
                 />
               </div>
 
@@ -111,13 +119,170 @@
                 dense
                 v-model="config.hostUrl"
                 label="Git Host URL *"
-                hint="e.g., https://gitlab.mycompany.com"
+                :hint="
+                  config.provider === 'bitbucket'
+                    ? 'e.g., https://bitbucket.org (Cloud) or https://bitbucket.mycompany.com (Server)'
+                    : 'e.g., https://gitlab.mycompany.com'
+                "
                 :rules="[val => !!val || 'Host URL is required']"
               />
 
-              <!-- PAT Input -->
+              <!-- Signed-in Git Provider Account Banner -->
+              <q-banner
+                v-if="gitSession.connected"
+                dense
+                rounded
+                class="bg-slate-900 text-white q-py-sm"
+              >
+                <template #avatar>
+                  <q-avatar size="36px" color="primary" text-color="white">
+                    <img
+                      v-if="gitSession.avatarUrl"
+                      :src="gitSession.avatarUrl"
+                      :alt="`${providerName} avatar`"
+                    />
+                    <q-icon v-else name="token" />
+                  </q-avatar>
+                </template>
+                <div class="row items-center justify-between q-gutter-sm">
+                  <div>
+                    <div class="text-weight-medium">
+                      {{
+                        gitSession.displayName ||
+                        gitSession.username ||
+                        `${providerName} Account`
+                      }}
+                      <q-badge
+                        color="positive"
+                        :label="gitSession.authMethod || 'Connected'"
+                        class="q-ml-xs"
+                      />
+                    </div>
+                    <div class="text-caption text-grey-4">
+                      <span v-if="gitSession.username">
+                        @{{ gitSession.username }}
+                      </span>
+                      <span v-if="gitSession.workspaces?.length">
+                        · Workspaces:
+                        {{ gitSession.workspaces.slice(0, 4).join(', ') }}
+                      </span>
+                      <span v-if="gitSession.expiresAt">
+                        · Token expires
+                        {{ formatDateTime(gitSession.expiresAt) }}
+                      </span>
+                    </div>
+                  </div>
+                  <q-btn
+                    flat
+                    dense
+                    color="negative"
+                    icon="logout"
+                    label="Sign Out"
+                    no-caps
+                    @click="logoutGitProvider"
+                  />
+                </div>
+              </q-banner>
+
+              <!-- PAT / Personal Token Input -->
               <template v-if="config.authType === 'pat'">
+                <!-- Bitbucket Token Mode -->
+                <div
+                  v-if="config.provider === 'bitbucket'"
+                  class="bg-slate-900 q-pa-md rounded-borders q-gutter-y-md"
+                >
+                  <div class="row items-center justify-between q-gutter-sm">
+                    <div class="text-caption text-weight-medium text-grey-3">
+                      Bitbucket Credential Type
+                    </div>
+                    <q-btn-toggle
+                      v-model="config.bitbucketTokenType"
+                      dense
+                      no-caps
+                      unelevated
+                      toggle-color="primary"
+                      color="slate-800"
+                      text-color="grey-4"
+                      :options="[
+                        { label: 'Access Token (Bearer)', value: 'bearer' },
+                        {
+                          label: 'App Password / API Token (Basic)',
+                          value: 'basic'
+                        }
+                      ]"
+                    />
+                  </div>
+
+                  <q-input
+                    v-if="config.bitbucketTokenType === 'basic'"
+                    dark
+                    outlined
+                    dense
+                    v-model="config.username"
+                    label="Bitbucket Username or Atlassian Email *"
+                    placeholder="e.g., my-username or user@company.com"
+                    hint="Use your Bitbucket username for App Passwords, or Atlassian email for API Tokens."
+                    :rules="[
+                      val =>
+                        config.provider !== 'bitbucket' ||
+                        config.authType !== 'pat' ||
+                        config.bitbucketTokenType !== 'basic' ||
+                        !!val?.trim() ||
+                        'Bitbucket username or email is required'
+                    ]"
+                  >
+                    <template #prepend>
+                      <q-icon name="person" color="grey-5" />
+                    </template>
+                  </q-input>
+
+                  <q-input
+                    dark
+                    outlined
+                    dense
+                    v-model="config.token"
+                    :type="showToken ? 'text' : 'password'"
+                    :label="
+                      config.bitbucketTokenType === 'basic'
+                        ? 'Bitbucket App Password / API Token *'
+                        : 'Bitbucket Personal / Access Token *'
+                    "
+                    :hint="
+                      config.bitbucketTokenType === 'basic'
+                        ? 'Create under Bitbucket Personal Settings → App passwords (or Atlassian API token).'
+                        : 'Repository, Project, Workspace, or Bitbucket Server HTTP Access Token.'
+                    "
+                    :rules="[val => !!val || 'Token is required']"
+                  >
+                    <template #append>
+                      <q-icon
+                        :name="showToken ? 'visibility_off' : 'visibility'"
+                        class="cursor-pointer"
+                        @click="showToken = !showToken"
+                      />
+                    </template>
+                  </q-input>
+
+                  <div class="row items-center justify-between q-gutter-sm">
+                    <span class="text-caption text-grey-5">
+                      Verify your Bitbucket token to load your workspaces and
+                      repositories.
+                    </span>
+                    <q-btn
+                      color="primary"
+                      icon="vpn_key"
+                      label="Login with Bitbucket Token"
+                      no-caps
+                      unelevated
+                      :loading="loggingInToken"
+                      @click="loginWithBitbucketToken"
+                    />
+                  </div>
+                </div>
+
+                <!-- GitHub / GitLab PAT Input -->
                 <q-input
+                  v-else
                   dark
                   outlined
                   dense
@@ -136,47 +301,184 @@
                     />
                   </template>
                 </q-input>
-
-                <!-- Gemini API Key Input -->
-                <q-input
-                  dark
-                  outlined
-                  dense
-                  v-model="config.geminiApiKey"
-                  :type="showGeminiKey ? 'text' : 'password'"
-                  label="Gemini API Key *"
-                  hint="Used to power automated AI code reviews"
-                  :rules="[val => !!val || 'Gemini API Key is required']"
-                >
-                  <template #append>
-                    <q-icon
-                      :name="showGeminiKey ? 'visibility_off' : 'visibility'"
-                      class="cursor-pointer"
-                      @click="showGeminiKey = !showGeminiKey"
-                    />
-                  </template>
-                </q-input>
               </template>
 
-              <!-- OAuth Connect Button -->
+              <!-- OAuth Connect Panel -->
               <template v-else>
                 <div
-                  class="q-my-md bg-slate-900 q-pa-md rounded-borders text-center"
+                  class="q-my-md bg-slate-900 q-pa-md rounded-borders q-gutter-y-md"
                 >
-                  <p class="text-caption text-grey-4">
-                    Authorize your panel to read repositories directly via
-                    {{ config.provider.toUpperCase() }} OAuth.
-                  </p>
-                  <q-btn
-                    color="primary"
-                    icon="login"
-                    :label="`Connect with ${config.provider}`"
-                    no-caps
-                    unelevated
-                    @click="triggerOAuth"
-                  />
+                  <div class="row items-center justify-between q-gutter-sm">
+                    <div>
+                      <div class="text-subtitle2 text-weight-bold text-white">
+                        {{ providerName }} OAuth 2.0 Login
+                      </div>
+                      <div class="text-caption text-grey-4">
+                        Authorize via {{ providerName }} OAuth without manually
+                        pasting personal tokens.
+                      </div>
+                    </div>
+                    <q-btn-toggle
+                      v-if="supportsImplicitOAuth"
+                      v-model="currentOAuthConfig.flow"
+                      dense
+                      no-caps
+                      unelevated
+                      toggle-color="primary"
+                      color="slate-800"
+                      text-color="grey-4"
+                      :options="[
+                        { label: 'Browser Implicit', value: 'implicit' },
+                        { label: 'Auth Code (Backend)', value: 'code' }
+                      ]"
+                    />
+                    <q-badge
+                      v-else
+                      color="blue-grey-9"
+                      text-color="grey-3"
+                      label="Authorization Code"
+                    />
+                  </div>
+
+                  <div class="row q-col-gutter-md">
+                    <div
+                      :class="
+                        currentOAuthConfig.flow === 'code'
+                          ? 'col-12 col-md-6'
+                          : 'col-12'
+                      "
+                    >
+                      <q-input
+                        dark
+                        outlined
+                        dense
+                        v-model="currentOAuthConfig.clientId"
+                        :label="oauthClientIdLabel"
+                        placeholder="e.g., XyZ123AbC456"
+                        :hint="oauthClientIdHint"
+                      />
+                    </div>
+                    <div
+                      v-if="currentOAuthConfig.flow === 'code'"
+                      class="col-12 col-md-6"
+                    >
+                      <q-input
+                        dark
+                        outlined
+                        dense
+                        v-model="currentOAuthConfig.clientSecret"
+                        :type="showClientSecret ? 'text' : 'password'"
+                        label="OAuth Client Secret (Optional)"
+                        hint="Only needed if your backend callback does not store a global provider secret."
+                      >
+                        <template #append>
+                          <q-icon
+                            :name="
+                              showClientSecret ? 'visibility_off' : 'visibility'
+                            "
+                            class="cursor-pointer"
+                            @click="showClientSecret = !showClientSecret"
+                          />
+                        </template>
+                      </q-input>
+                    </div>
+                  </div>
+
+                  <div class="row q-col-gutter-md">
+                    <div class="col-12 col-md-6">
+                      <q-input
+                        dark
+                        outlined
+                        dense
+                        readonly
+                        :model-value="oauthRedirectUri"
+                        label="Callback / Redirect URL"
+                        :hint="`Register this exact URL in your ${providerName} OAuth app settings.`"
+                      >
+                        <template #append>
+                          <q-btn
+                            flat
+                            round
+                            dense
+                            icon="content_copy"
+                            aria-label="Copy callback URL"
+                            @click="copyOAuthRedirectUri"
+                          />
+                        </template>
+                      </q-input>
+                    </div>
+                    <div class="col-12 col-md-6">
+                      <q-input
+                        dark
+                        outlined
+                        dense
+                        v-model="currentOAuthConfig.scopes"
+                        label="Requested OAuth Scopes"
+                        :hint="`Default: ${defaultOAuthScopes}`"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="row items-center justify-between q-gutter-sm">
+                    <div class="text-caption text-grey-5">
+                      <span v-if="currentOAuthConfig.flow === 'implicit'">
+                        Browser Implicit flow returns an access token directly
+                        in the URL fragment.
+                      </span>
+                      <span v-else>
+                        Authorization Code flow exchanges the code via
+                        <code>/users/git/oauth/callback</code>.
+                      </span>
+                    </div>
+                    <div class="row q-gutter-sm">
+                      <q-btn
+                        v-if="
+                          gitSession.connected && config.authType === 'oauth'
+                        "
+                        outline
+                        color="negative"
+                        icon="logout"
+                        label="Disconnect"
+                        no-caps
+                        @click="logoutGitProvider"
+                      />
+                      <q-btn
+                        color="primary"
+                        icon="login"
+                        :label="
+                          gitSession.connected && config.authType === 'oauth'
+                            ? `Re-authorize ${providerName}`
+                            : `Connect with ${providerName}`
+                        "
+                        no-caps
+                        unelevated
+                        :loading="oauthLoading"
+                        @click="triggerOAuth"
+                      />
+                    </div>
+                  </div>
                 </div>
               </template>
+
+              <!-- Gemini API Key Input (available for both PAT and OAuth) -->
+              <q-input
+                dark
+                outlined
+                dense
+                v-model="config.geminiApiKey"
+                :type="showGeminiKey ? 'text' : 'password'"
+                label="Gemini API Key *"
+                hint="Used to power automated AI code reviews"
+                :rules="[val => !!val || 'Gemini API Key is required']"
+              >
+                <template #append>
+                  <q-icon
+                    :name="showGeminiKey ? 'visibility_off' : 'visibility'"
+                    class="cursor-pointer"
+                    @click="showGeminiKey = !showGeminiKey"
+                  />
+                </template>
+              </q-input>
 
               <q-banner dense rounded class="bg-slate-900 text-grey-3">
                 <template #avatar>
@@ -1714,6 +2016,8 @@ const isconnected = ref(false)
 const loadingConfig = ref(false) // true while fetching saved config on mount
 const testing = ref(false)
 const saving = ref(false)
+const loggingInToken = ref(false)
+const oauthLoading = ref(false)
 const creatingRepository = ref(false)
 const loadingRepositories = ref(false)
 const loadingRepositoryTree = ref(false)
@@ -1729,6 +2033,7 @@ const merging = ref(false)
 const rejecting = ref(false)
 const showToken = ref(false)
 const showGeminiKey = ref(false)
+const showClientSecret = ref(false)
 const showMergeDialog = ref(false)
 const showRejectDialog = ref(false)
 const showRepositoryBrowser = ref(false)
@@ -1754,6 +2059,8 @@ const config = ref({
   userId,
   provider: 'github',
   authType: 'pat',
+  bitbucketTokenType: 'bearer',
+  username: '',
   hostUrl: 'https://github.com',
   token: '', // pre-filled from DB on mount
   geminiApiKey: '', // pre-filled from DB on mount
@@ -1763,6 +2070,107 @@ const config = ref({
   syncLogs: true,
   autoReview: false,
   isSelfHosted: false
+})
+
+const PROVIDER_OAUTH_DEFAULTS = {
+  github: {
+    flow: 'code',
+    scopes: 'repo read:user admin:repo_hook',
+    supportsImplicit: false,
+    clientIdLabel: 'GitHub OAuth Client ID',
+    clientIdHint:
+      'GitHub Settings → Developer settings → OAuth Apps → Client ID. Leave blank to use backend OAuth config.'
+  },
+  gitlab: {
+    flow: 'implicit',
+    scopes: 'api read_user read_repository write_repository',
+    supportsImplicit: true,
+    clientIdLabel: 'GitLab Application ID (Client ID)',
+    clientIdHint:
+      'GitLab Settings → Applications → Application ID. Leave blank to use backend OAuth config.'
+  },
+  bitbucket: {
+    flow: 'implicit',
+    scopes:
+      'account repository repository:write pullrequest pullrequest:write webhook',
+    supportsImplicit: true,
+    clientIdLabel: 'OAuth Consumer Key (Client ID)',
+    clientIdHint:
+      'Bitbucket Workspace Settings → OAuth consumers → Key. Leave blank to use backend OAuth config.'
+  }
+}
+
+const oauthConfigsByProvider = ref({
+  github: {
+    flow: PROVIDER_OAUTH_DEFAULTS.github.flow,
+    clientId: '',
+    clientSecret: '',
+    scopes: PROVIDER_OAUTH_DEFAULTS.github.scopes
+  },
+  gitlab: {
+    flow: PROVIDER_OAUTH_DEFAULTS.gitlab.flow,
+    clientId: '',
+    clientSecret: '',
+    scopes: PROVIDER_OAUTH_DEFAULTS.gitlab.scopes
+  },
+  bitbucket: {
+    flow: PROVIDER_OAUTH_DEFAULTS.bitbucket.flow,
+    clientId: '',
+    clientSecret: '',
+    scopes: PROVIDER_OAUTH_DEFAULTS.bitbucket.scopes
+  }
+})
+
+const currentOAuthConfig = computed(
+  () =>
+    oauthConfigsByProvider.value[config.value.provider] ??
+    oauthConfigsByProvider.value.github
+)
+
+const supportsImplicitOAuth = computed(
+  () =>
+    PROVIDER_OAUTH_DEFAULTS[config.value.provider]?.supportsImplicit ?? false
+)
+
+const defaultOAuthScopes = computed(
+  () => PROVIDER_OAUTH_DEFAULTS[config.value.provider]?.scopes ?? ''
+)
+
+const oauthClientIdLabel = computed(
+  () =>
+    PROVIDER_OAUTH_DEFAULTS[config.value.provider]?.clientIdLabel ??
+    'OAuth Client ID'
+)
+
+const oauthClientIdHint = computed(
+  () =>
+    PROVIDER_OAUTH_DEFAULTS[config.value.provider]?.clientIdHint ??
+    'Leave blank to use backend OAuth config.'
+)
+
+const gitSession = ref({
+  connected: false,
+  provider: '',
+  authMethod: '',
+  username: '',
+  displayName: '',
+  avatarUrl: '',
+  accountId: '',
+  workspaces: [],
+  scopes: '',
+  expiresAt: null
+})
+
+const oauthRedirectUri = computed(() => {
+  if (typeof window === 'undefined') return ''
+  return `${window.location.origin}/git-integration`
+})
+
+const isBitbucketCloud = computed(() => {
+  const host = (config.value.hostUrl || 'https://bitbucket.org')
+    .trim()
+    .toLowerCase()
+  return !host || host.includes('bitbucket.org')
 })
 
 const providerName = computed(() => {
@@ -1859,10 +2267,390 @@ const providerAccessGuidance = computed(() => {
     gitlab:
       'Grant the api scope for repository/project, merge-request, and webhook API operations. Creating a repository requires project-creation permission in the target namespace.',
     bitbucket:
-      'Grant repository read/write, pull-request read/write, and webhook access. Creating a repository also requires create-repository access in the target workspace or project.'
+      'Use OAuth 2.0 (account, repository:write, pullrequest:write, webhook) or a Personal/Workspace/Repo Access Token (Bearer) or App Password / Atlassian API Token (Basic with username/email).'
   }
   return guidance[config.value.provider] ?? guidance.github
 })
+
+// ─── Git Provider Auth & OAuth Helpers ─────────────────────────────────────
+const OAUTH_SETTINGS_KEY = `git_provider_oauth_settings_${userId}`
+const OAUTH_PENDING_KEY = `git_provider_oauth_pending_${userId}`
+const GIT_SESSION_KEY = `git_provider_auth_session_${userId}`
+
+const encodeBase64Utf8 = value => {
+  const bytes = new TextEncoder().encode(value)
+  let binary = ''
+  bytes.forEach(byte => {
+    binary += String.fromCharCode(byte)
+  })
+  return btoa(binary)
+}
+
+const buildBitbucketAuthHeader = (
+  token = config.value.token,
+  username = config.value.username,
+  tokenType = config.value.authType === 'oauth'
+    ? 'bearer'
+    : config.value.bitbucketTokenType
+) => {
+  if (!token) return {}
+  if (tokenType === 'basic' && username?.trim()) {
+    return {
+      Authorization: `Basic ${encodeBase64Utf8(`${username.trim()}:${token}`)}`
+    }
+  }
+  return { Authorization: `Bearer ${token}` }
+}
+
+const buildGitAuthPayload = (extra = {}) => ({
+  userId: config.value.userId,
+  provider: config.value.provider,
+  hostUrl: config.value.hostUrl,
+  authType: config.value.authType,
+  gitToken: config.value.token,
+  gitUsername:
+    config.value.provider === 'bitbucket' &&
+    config.value.authType === 'pat' &&
+    config.value.bitbucketTokenType === 'basic'
+      ? config.value.username?.trim() || ''
+      : undefined,
+  bitbucketTokenType:
+    config.value.provider === 'bitbucket'
+      ? config.value.authType === 'oauth'
+        ? 'bearer'
+        : config.value.bitbucketTokenType
+      : undefined,
+  ...extra
+})
+
+const persistOAuthSettings = () => {
+  try {
+    const serialized = {}
+    for (const key of ['github', 'gitlab', 'bitbucket']) {
+      const entry = oauthConfigsByProvider.value[key]
+      serialized[key] = {
+        flow: entry.flow,
+        clientId: entry.clientId.trim(),
+        scopes: entry.scopes.trim() || PROVIDER_OAUTH_DEFAULTS[key].scopes
+      }
+    }
+    localStorage.setItem(OAUTH_SETTINGS_KEY, JSON.stringify(serialized))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const loadOAuthSettings = () => {
+  try {
+    const raw = localStorage.getItem(OAUTH_SETTINGS_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw)
+    for (const key of ['github', 'gitlab', 'bitbucket']) {
+      const entry = saved?.[key]
+      if (!entry) continue
+      if (
+        (entry.flow === 'implicit' &&
+          PROVIDER_OAUTH_DEFAULTS[key].supportsImplicit) ||
+        entry.flow === 'code'
+      ) {
+        oauthConfigsByProvider.value[key].flow = entry.flow
+      }
+      if (entry.clientId) {
+        oauthConfigsByProvider.value[key].clientId = entry.clientId
+      }
+      if (entry.scopes) {
+        oauthConfigsByProvider.value[key].scopes = entry.scopes
+      }
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+}
+
+const persistGitSession = () => {
+  try {
+    const raw = sessionStorage.getItem(GIT_SESSION_KEY)
+    const sessions = raw ? JSON.parse(raw) : {}
+    sessions[config.value.provider] = {
+      provider: config.value.provider,
+      authType: config.value.authType,
+      bitbucketTokenType: config.value.bitbucketTokenType,
+      username: config.value.username,
+      token: config.value.token,
+      hostUrl: config.value.hostUrl,
+      session: gitSession.value
+    }
+    sessionStorage.setItem(GIT_SESSION_KEY, JSON.stringify(sessions))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const restoreGitSession = (targetProvider = config.value.provider) => {
+  try {
+    const raw = sessionStorage.getItem(GIT_SESSION_KEY)
+    if (!raw) return false
+    const sessions = JSON.parse(raw)
+    const saved = sessions?.[targetProvider]
+    if (!saved?.token || !saved?.session?.connected) return false
+
+    if (
+      saved.session.expiresAt &&
+      new Date(saved.session.expiresAt).getTime() <= Date.now()
+    ) {
+      delete sessions[targetProvider]
+      sessionStorage.setItem(GIT_SESSION_KEY, JSON.stringify(sessions))
+      return false
+    }
+
+    config.value.provider = saved.provider || targetProvider
+    config.value.hostUrl =
+      saved.hostUrl ||
+      {
+        github: 'https://github.com',
+        gitlab: 'https://gitlab.com',
+        bitbucket: 'https://bitbucket.org'
+      }[targetProvider] ||
+      config.value.hostUrl
+    config.value.authType = saved.authType || 'pat'
+    config.value.bitbucketTokenType = saved.bitbucketTokenType || 'bearer'
+    config.value.username = saved.username || ''
+    config.value.token = saved.token
+    gitSession.value = { ...saved.session, provider: targetProvider }
+    isconnected.value = true
+    if (!newRepository.value.namespace && saved.session.workspaces?.length) {
+      newRepository.value.namespace = saved.session.workspaces[0]
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+const clearGitSession = (targetProvider = config.value.provider) => {
+  gitSession.value = {
+    connected: false,
+    provider: '',
+    authMethod: '',
+    username: '',
+    displayName: '',
+    avatarUrl: '',
+    accountId: '',
+    workspaces: [],
+    scopes: '',
+    expiresAt: null
+  }
+  try {
+    const raw = sessionStorage.getItem(GIT_SESSION_KEY)
+    if (raw) {
+      const sessions = JSON.parse(raw)
+      delete sessions[targetProvider]
+      sessionStorage.setItem(GIT_SESSION_KEY, JSON.stringify(sessions))
+    }
+    sessionStorage.removeItem(OAUTH_PENDING_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const copyOAuthRedirectUri = () => {
+  copyToClipboard(oauthRedirectUri.value)
+    .then(() =>
+      Notify.create({
+        type: 'positive',
+        message: 'Callback URL copied to clipboard',
+        position: 'top'
+      })
+    )
+    .catch(() =>
+      Notify.create({
+        type: 'negative',
+        message: 'Failed to copy callback URL',
+        position: 'top'
+      })
+    )
+}
+
+const fetchBitbucketProfileAndWorkspaces = async () => {
+  if (!isBitbucketCloud.value) {
+    return {
+      username: config.value.username?.trim() || '',
+      displayName: 'Bitbucket Server User',
+      avatarUrl: '',
+      accountId: '',
+      workspaces: [],
+      verifiedViaApi: false
+    }
+  }
+
+  const headers = buildBitbucketAuthHeader()
+  let profile = null
+
+  const userResponse = await fetch('https://api.bitbucket.org/2.0/user', {
+    headers
+  })
+  if (userResponse.status === 401) {
+    throw new Error(
+      'Bitbucket authentication failed (401). Check your token, username, or email.'
+    )
+  }
+  if (userResponse.ok) {
+    profile = await userResponse.json()
+  }
+
+  let workspaces = []
+  try {
+    const wsResponse = await fetch(
+      'https://api.bitbucket.org/2.0/workspaces?pagelen=20',
+      { headers }
+    )
+    if (wsResponse.status === 401) {
+      throw new Error(
+        'Bitbucket authentication failed (401). Check your token or credentials.'
+      )
+    }
+    if (wsResponse.ok) {
+      const wsData = await wsResponse.json()
+      workspaces = (wsData?.values || [])
+        .map(workspace => workspace?.slug)
+        .filter(Boolean)
+    }
+  } catch (err) {
+    if (err.message?.includes('401')) throw err
+  }
+
+  // Repository/Workspace Access Tokens may lack `account` scope (403 on /user and /workspaces),
+  // so fall back to checking repository membership access before failing.
+  if (!profile && !workspaces.length) {
+    const repoCheck = await fetch(
+      'https://api.bitbucket.org/2.0/repositories?role=member&pagelen=1',
+      { headers }
+    )
+    if (repoCheck.status === 401 || repoCheck.status === 403) {
+      throw new Error(
+        `Bitbucket rejected the token (${repoCheck.status}). Verify token permissions or credential type.`
+      )
+    }
+    if (repoCheck.ok) {
+      const repoData = await repoCheck.json()
+      const firstRepo = repoData?.values?.[0]
+      if (firstRepo?.workspace?.slug) {
+        workspaces = [firstRepo.workspace.slug]
+      }
+    }
+  }
+
+  return {
+    username:
+      profile?.username ||
+      profile?.nickname ||
+      config.value.username?.trim() ||
+      '',
+    displayName:
+      profile?.display_name ||
+      profile?.username ||
+      (workspaces[0] ? `Workspace (${workspaces[0]})` : 'Bitbucket Token'),
+    avatarUrl: profile?.links?.avatar?.href || '',
+    accountId: profile?.account_id || profile?.uuid || '',
+    workspaces,
+    verifiedViaApi: true
+  }
+}
+
+const fetchGitProviderProfile = async (
+  provider = config.value.provider,
+  token = config.value.token,
+  hostUrl = config.value.hostUrl
+) => {
+  if (!token) return null
+
+  if (provider === 'bitbucket') {
+    return fetchBitbucketProfileAndWorkspaces()
+  }
+
+  const baseHost = (hostUrl || '').trim().replace(/\/+$/, '')
+
+  if (provider === 'github') {
+    const apiBase =
+      !baseHost || baseHost.includes('github.com')
+        ? 'https://api.github.com'
+        : `${baseHost}/api/v3`
+    const response = await fetch(`${apiBase}/user`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json'
+      }
+    })
+    if (!response.ok) return null
+    const profile = await response.json()
+    return {
+      username: profile?.login || '',
+      displayName: profile?.name || profile?.login || 'GitHub User',
+      avatarUrl: profile?.avatar_url || '',
+      accountId: profile?.id != null ? String(profile.id) : '',
+      workspaces: []
+    }
+  }
+
+  if (provider === 'gitlab') {
+    const apiBase = baseHost || 'https://gitlab.com'
+    const response = await fetch(`${apiBase}/api/v4/user`, {
+      headers: {
+        Authorization: `Bearer ${token}`
+      }
+    })
+    if (!response.ok) return null
+    const profile = await response.json()
+    return {
+      username: profile?.username || '',
+      displayName: profile?.name || profile?.username || 'GitLab User',
+      avatarUrl: profile?.avatar_url || '',
+      accountId: profile?.id != null ? String(profile.id) : '',
+      workspaces: []
+    }
+  }
+
+  return null
+}
+
+const fetchBitbucketCloudRepositories = async () => {
+  const headers = buildBitbucketAuthHeader()
+  const response = await fetch(
+    'https://api.bitbucket.org/2.0/repositories?role=member&pagelen=50&sort=-updated_on',
+    { headers }
+  )
+  if (!response.ok) {
+    throw new Error(
+      `Bitbucket API returned ${response.status} while loading repositories.`
+    )
+  }
+  const data = await response.json()
+  return Array.isArray(data?.values) ? data.values : []
+}
+
+const fetchBitbucketCloudPullRequests = async repoPath => {
+  const headers = buildBitbucketAuthHeader()
+  const response = await fetch(
+    `https://api.bitbucket.org/2.0/repositories/${repoPath}/pullrequests?state=OPEN&pagelen=30`,
+    { headers }
+  )
+  if (!response.ok) {
+    throw new Error(
+      `Bitbucket API returned ${response.status} while fetching pull requests.`
+    )
+  }
+  const data = await response.json()
+  return (data?.values || []).map(pr => ({
+    number: pr.id,
+    title: pr.title,
+    author: pr.author?.display_name || pr.author?.nickname || 'Unknown',
+    head: pr.source?.branch?.name || 'source',
+    base: pr.destination?.branch?.name || 'main',
+    status: pr.state?.toLowerCase() || 'open',
+    description: pr.description || '',
+    createdAt: pr.created_on || ''
+  }))
+}
 
 // ─── Pull Request state ────────────────────────────────────────────────────
 const pullRequests = ref([])
@@ -1956,13 +2744,14 @@ const rejectPr = async () => {
   rejectResult.value = null
 
   try {
-    const { data } = await api.post('/users/git/reject-pr', {
-      userId: config.value.userId,
-      gitToken: config.value.token,
-      repoPath: config.value.repository?.trim(),
-      pullNumber: selectedPr.value.number,
-      rejectReason: rejectReason.value.trim()
-    })
+    const { data } = await api.post(
+      '/users/git/reject-pr',
+      buildGitAuthPayload({
+        repoPath: config.value.repository?.trim(),
+        pullNumber: selectedPr.value.number,
+        rejectReason: rejectReason.value.trim()
+      })
+    )
 
     if (data.success) {
       rejectResult.value = {
@@ -2006,6 +2795,119 @@ const rejectPr = async () => {
   }
 }
 
+// ─── Bitbucket Token Login & Logout ────────────────────────────────────────
+const loginWithBitbucketToken = async () => {
+  if (!config.value.token?.trim()) {
+    Notify.create({
+      type: 'warning',
+      message: 'Enter your Bitbucket token or app password first.',
+      position: 'top'
+    })
+    return
+  }
+  if (
+    config.value.bitbucketTokenType === 'basic' &&
+    !config.value.username?.trim()
+  ) {
+    Notify.create({
+      type: 'warning',
+      message:
+        'Enter your Bitbucket username or Atlassian email for App Password / API Token login.',
+      position: 'top'
+    })
+    return
+  }
+
+  try {
+    loggingInToken.value = true
+    let profile = null
+
+    try {
+      profile = await fetchBitbucketProfileAndWorkspaces()
+    } catch (apiError) {
+      // Only fail immediately on explicit auth rejection; otherwise allow backend verification via loadRepositories
+      if (
+        isBitbucketCloud.value &&
+        (apiError.message?.includes('401') || apiError.message?.includes('403'))
+      ) {
+        throw apiError
+      }
+    }
+
+    await loadRepositories(false, {
+      throwOnError: !profile,
+      silentError: !profile
+    })
+
+    gitSession.value = {
+      connected: true,
+      provider: 'bitbucket',
+      authMethod:
+        config.value.bitbucketTokenType === 'basic'
+          ? 'App Password / API Token'
+          : 'Personal Access Token',
+      username: profile?.username || config.value.username?.trim() || '',
+      displayName:
+        profile?.displayName ||
+        config.value.username?.trim() ||
+        'Bitbucket Token',
+      avatarUrl: profile?.avatarUrl || '',
+      accountId: profile?.accountId || '',
+      workspaces: profile?.workspaces || [],
+      scopes: '',
+      expiresAt: null
+    }
+    if (!newRepository.value.namespace && gitSession.value.workspaces.length) {
+      newRepository.value.namespace = gitSession.value.workspaces[0]
+    }
+    isconnected.value = true
+    persistGitSession()
+
+    if (config.value.repository?.trim()) {
+      await fetchPullRequests()
+    }
+
+    Notify.create({
+      type: 'positive',
+      message: `Signed in to Bitbucket as ${gitSession.value.displayName}.`,
+      position: 'top'
+    })
+  } catch (error) {
+    isconnected.value = false
+    clearGitSession('bitbucket')
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        'Bitbucket token login failed.',
+      position: 'top'
+    })
+  } finally {
+    loggingInToken.value = false
+  }
+}
+
+const logoutGitProvider = () => {
+  const provider = config.value.provider
+  const label = providerName.value
+  config.value.token = ''
+  config.value.username = ''
+  isconnected.value = false
+  repositoryItems.value = []
+  repositoryOptions.value = []
+  filteredRepositories.value = []
+  pullRequests.value = []
+  clearReview()
+  clearGitSession(provider)
+  Notify.create({
+    type: 'info',
+    message: `Signed out of ${label}.`,
+    position: 'top'
+  })
+}
+
 // ─── 0. Load Saved Configuration ───────────────────────────────────────────
 const loadSavedConfig = async () => {
   try {
@@ -2014,12 +2916,25 @@ const loadSavedConfig = async () => {
       params: { userId: config.value.userId }
     })
 
-    if (data?.success && data.config) {
-      const saved = data.config
-      if (saved.gitToken) config.value.token = saved.gitToken
+    const saved =
+      data?.success && data.config
+        ? data.config
+        : data?.repoPath || data?.gitToken || data?.provider
+          ? data
+          : null
+
+    if (saved) {
+      if (saved.gitToken || saved.token) {
+        config.value.token = saved.gitToken || saved.token
+      }
       if (saved.geminiApiKey) config.value.geminiApiKey = saved.geminiApiKey
       if (saved.repoPath) config.value.repository = saved.repoPath
       if (saved.provider) config.value.provider = saved.provider
+      if (saved.authType) config.value.authType = saved.authType
+      if (saved.gitUsername) config.value.username = saved.gitUsername
+      if (saved.bitbucketTokenType) {
+        config.value.bitbucketTokenType = saved.bitbucketTokenType
+      }
       config.value.hostUrl =
         saved.hostUrl ||
         {
@@ -2031,8 +2946,38 @@ const loadSavedConfig = async () => {
       if (saved.defaultBranch) config.value.defaultBranch = saved.defaultBranch
       newBranch.value.sourceBranch = saved.defaultBranch || 'main'
 
-      if (saved.gitToken && saved.repoPath) {
+      if (config.value.token && saved.repoPath) {
         isconnected.value = true
+        try {
+          const profile = await fetchGitProviderProfile(
+            config.value.provider,
+            config.value.token,
+            config.value.hostUrl
+          )
+          if (profile) {
+            gitSession.value = {
+              connected: true,
+              provider: config.value.provider,
+              authMethod:
+                config.value.authType === 'oauth'
+                  ? 'OAuth 2.0'
+                  : config.value.provider === 'bitbucket' &&
+                      config.value.bitbucketTokenType === 'basic'
+                    ? 'App Password / API Token'
+                    : 'Personal Access Token',
+              username: profile.username || config.value.username || '',
+              displayName:
+                profile.displayName || `${providerName.value} Account`,
+              avatarUrl: profile.avatarUrl || '',
+              accountId: profile.accountId || '',
+              workspaces: profile.workspaces || [],
+              scopes: '',
+              expiresAt: null
+            }
+          }
+        } catch {
+          // Keep saved config usable even if direct profile lookup is skipped
+        }
         await loadRepositories()
         await fetchPullRequests()
       }
@@ -2051,22 +2996,29 @@ const saveConfiguration = async () => {
   const valid = await configFormRef.value?.validate()
   if (valid === false) return
 
+  if (config.value.authType === 'oauth' && !config.value.token) {
+    Notify.create({
+      type: 'warning',
+      message: `Connect with ${providerName.value} OAuth first before saving configuration.`,
+      position: 'top'
+    })
+    return
+  }
+
   try {
     saving.value = true
 
-    const payload = {
-      userId: config.value.userId,
+    const payload = buildGitAuthPayload({
       repoPath: config.value.repository?.trim(),
-      gitToken: config.value.token,
       geminiApiKey: config.value.geminiApiKey,
-      provider: config.value.provider,
       defaultBranch: config.value.defaultBranch
-    }
+    })
 
     const response = await api.post('/users/git/save-config', payload)
 
     if (response.data?.success) {
       isconnected.value = true
+      persistGitSession()
       Notify.create({
         type: 'positive',
         message:
@@ -2093,12 +3045,33 @@ const testConnection = async () => {
   if (!config.value.token) {
     Notify.create({
       type: 'warning',
-      message: 'Enter a token first.',
+      message:
+        config.value.authType === 'oauth'
+          ? `Connect with ${providerName.value} OAuth first.`
+          : 'Enter a token first.',
       position: 'top'
     })
     return
   }
+  if (
+    config.value.provider === 'bitbucket' &&
+    config.value.authType === 'pat' &&
+    config.value.bitbucketTokenType === 'basic' &&
+    !config.value.username?.trim()
+  ) {
+    Notify.create({
+      type: 'warning',
+      message: 'Enter your Bitbucket username or Atlassian email first.',
+      position: 'top'
+    })
+    return
+  }
+
   if (!config.value.repository?.trim()) {
+    if (config.value.provider === 'bitbucket') {
+      await loginWithBitbucketToken()
+      return
+    }
     Notify.create({
       type: 'warning',
       message: 'Enter a repository path first.',
@@ -2106,16 +3079,17 @@ const testConnection = async () => {
     })
     return
   }
+
   try {
     testing.value = true
-    const response = await api.post('/users/git/save-config', {
-      userId: config.value.userId,
-      repoPath: config.value.repository?.trim(),
-      gitToken: config.value.token,
-      geminiApiKey: config.value.geminiApiKey,
-      provider: config.value.provider,
-      defaultBranch: config.value.defaultBranch
-    })
+    const response = await api.post(
+      '/users/git/save-config',
+      buildGitAuthPayload({
+        repoPath: config.value.repository?.trim(),
+        geminiApiKey: config.value.geminiApiKey,
+        defaultBranch: config.value.defaultBranch
+      })
+    )
 
     if (response.data?.success) {
       isconnected.value = true
@@ -2141,6 +3115,8 @@ const testConnection = async () => {
 
 const onProviderChange = provider => {
   config.value.repository = ''
+  config.value.token = ''
+  config.value.username = ''
   config.value.hostUrl =
     {
       github: 'https://github.com',
@@ -2148,10 +3124,24 @@ const onProviderChange = provider => {
       bitbucket: 'https://bitbucket.org'
     }[provider] || ''
   isconnected.value = false
+  gitSession.value = {
+    connected: false,
+    provider: '',
+    authMethod: '',
+    username: '',
+    displayName: '',
+    avatarUrl: '',
+    accountId: '',
+    workspaces: [],
+    scopes: '',
+    expiresAt: null
+  }
   pullRequests.value = []
   clearReview()
   repositoryOptions.value = []
   filteredRepositories.value = []
+  repositoryItems.value = []
+  restoreGitSession(provider)
   if (config.value.token) loadRepositories()
 }
 
@@ -2179,34 +3169,46 @@ const addRepositoryOption = (value, done) => {
   done(repository, 'add-unique')
 }
 
-const loadRepositories = async (notifyOnSuccess = false) => {
+const loadRepositories = async (
+  notifyOnSuccess = false,
+  { throwOnError = false, silentError = false } = {}
+) => {
   if (!config.value.token) return
 
   try {
     loadingRepositories.value = true
-    const { data } = await api.post('/users/git/repositories', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token
-    })
-    if (data?.success === false) {
-      throw new Error(data?.error || 'Failed to load repositories.')
-    }
+    let repositoryResponse = null
 
-    const repositoryResponse = Array.isArray(data)
-      ? data
-      : (data?.repositories ??
-        data?.repos ??
-        data?.data?.repositories ??
-        data?.data?.repos ??
-        data?.data ??
-        data?.content ??
-        [])
-    if (!Array.isArray(repositoryResponse)) {
-      throw new Error(
-        'The repository response did not contain a repository list.'
+    try {
+      const { data } = await api.post(
+        '/users/git/repositories',
+        buildGitAuthPayload()
       )
+      if (data?.success === false) {
+        throw new Error(data?.error || 'Failed to load repositories.')
+      }
+
+      const extracted = Array.isArray(data)
+        ? data
+        : (data?.repositories ??
+          data?.repos ??
+          data?.data?.repositories ??
+          data?.data?.repos ??
+          data?.data ??
+          data?.content ??
+          [])
+      if (!Array.isArray(extracted)) {
+        throw new Error(
+          'The repository response did not contain a repository list.'
+        )
+      }
+      repositoryResponse = extracted
+    } catch (backendError) {
+      if (config.value.provider === 'bitbucket' && isBitbucketCloud.value) {
+        repositoryResponse = await fetchBitbucketCloudRepositories()
+      } else {
+        throw backendError
+      }
     }
 
     const repositories = repositoryResponse
@@ -2259,6 +3261,7 @@ const loadRepositories = async (notifyOnSuccess = false) => {
           updatedAt:
             repository.updatedAt ||
             repository.updated_at ||
+            repository.updated_on ||
             repository.pushed_at ||
             repository.lastActivityAt ||
             ''
@@ -2297,15 +3300,18 @@ const loadRepositories = async (notifyOnSuccess = false) => {
       })
     }
   } catch (error) {
-    Notify.create({
-      type: 'negative',
-      message:
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        error.message ||
-        'Failed to load repositories.',
-      position: 'top'
-    })
+    if (!silentError) {
+      Notify.create({
+        type: 'negative',
+        message:
+          error.response?.data?.message ||
+          error.response?.data?.error ||
+          error.message ||
+          'Failed to load repositories.',
+        position: 'top'
+      })
+    }
+    if (throwOnError) throw error
   } finally {
     loadingRepositories.value = false
   }
@@ -2359,17 +3365,16 @@ const loadRepositoryTree = async path => {
   try {
     loadingRepositoryTree.value = true
     repositoryTreePath.value = path
-    const { data } = await api.post('/users/git/repository/tree', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token,
-      repoPath: selectedRepository.value.path,
-      branch:
-        selectedRepository.value.defaultBranch || config.value.defaultBranch,
-      path,
-      recursive: false
-    })
+    const { data } = await api.post(
+      '/users/git/repository/tree',
+      buildGitAuthPayload({
+        repoPath: selectedRepository.value.path,
+        branch:
+          selectedRepository.value.defaultBranch || config.value.defaultBranch,
+        path,
+        recursive: false
+      })
+    )
     if (data?.success === false) {
       throw new Error(data?.error || 'Failed to load repository files.')
     }
@@ -2523,15 +3528,14 @@ const openRepositoryFile = async entry => {
     let sha = entry.sha
 
     if (typeof fileData !== 'string') {
-      const { data } = await api.post('/users/git/repository/file', {
-        userId: config.value.userId,
-        provider: config.value.provider,
-        hostUrl: config.value.hostUrl,
-        gitToken: config.value.token,
-        repoPath: selectedRepository.value.path,
-        branch: repositoryFile.value.branch,
-        path: entry.path
-      })
+      const { data } = await api.post(
+        '/users/git/repository/file',
+        buildGitAuthPayload({
+          repoPath: selectedRepository.value.path,
+          branch: repositoryFile.value.branch,
+          path: entry.path
+        })
+      )
       if (data?.success === false) {
         throw new Error(data?.error || 'Failed to load repository file.')
       }
@@ -2668,20 +3672,19 @@ const commitAndPushRepositoryFile = async () => {
 
   try {
     committingRepositoryFile.value = true
-    const { data } = await api.post('/users/git/repository/commit-push', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token,
-      repoPath: selectedRepository.value.path,
-      branch: repositoryFile.value.branch,
-      path: repositoryFile.value.path.trim().replaceAll('\\', '/'),
-      content: repositoryFile.value.content,
-      commitMessage: repositoryCommitMessage.value.trim(),
-      sha: repositoryFile.value.isNew ? undefined : repositoryFile.value.sha,
-      isNewFile: repositoryFile.value.isNew,
-      operation: repositoryFile.value.isNew ? 'create' : 'update'
-    })
+    const { data } = await api.post(
+      '/users/git/repository/commit-push',
+      buildGitAuthPayload({
+        repoPath: selectedRepository.value.path,
+        branch: repositoryFile.value.branch,
+        path: repositoryFile.value.path.trim().replaceAll('\\', '/'),
+        content: repositoryFile.value.content,
+        commitMessage: repositoryCommitMessage.value.trim(),
+        sha: repositoryFile.value.isNew ? undefined : repositoryFile.value.sha,
+        isNewFile: repositoryFile.value.isNew,
+        operation: repositoryFile.value.isNew ? 'create' : 'update'
+      })
+    )
     if (data?.success === false) {
       throw new Error(data?.error || 'Commit and push failed.')
     }
@@ -2736,17 +3739,16 @@ const createRepository = async () => {
 
   try {
     creatingRepository.value = true
-    const { data } = await api.post('/users/git/create-repository', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token,
-      namespace: newRepository.value.namespace.trim(),
-      repositoryName: newRepository.value.name.trim(),
-      description: newRepository.value.description.trim(),
-      visibility: newRepository.value.visibility,
-      initializeReadme: newRepository.value.initializeReadme
-    })
+    const { data } = await api.post(
+      '/users/git/create-repository',
+      buildGitAuthPayload({
+        namespace: newRepository.value.namespace.trim(),
+        repositoryName: newRepository.value.name.trim(),
+        description: newRepository.value.description.trim(),
+        visibility: newRepository.value.visibility,
+        initializeReadme: newRepository.value.initializeReadme
+      })
+    )
 
     if (data?.success === false) {
       throw new Error(data?.error || 'Repository creation failed.')
@@ -2809,15 +3811,14 @@ const createBranch = async () => {
 
   try {
     creatingBranch.value = true
-    const { data } = await api.post('/users/git/create-branch', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token,
-      repoPath: config.value.repository.trim(),
-      branchName: newBranch.value.name.trim(),
-      sourceBranch: newBranch.value.sourceBranch.trim()
-    })
+    const { data } = await api.post(
+      '/users/git/create-branch',
+      buildGitAuthPayload({
+        repoPath: config.value.repository.trim(),
+        branchName: newBranch.value.name.trim(),
+        sourceBranch: newBranch.value.sourceBranch.trim()
+      })
+    )
     if (data?.success === false) {
       throw new Error(data?.error || 'Branch creation failed.')
     }
@@ -2854,35 +3855,44 @@ const fetchPullRequests = async () => {
     })
     return
   }
+  if (!config.value.repository?.trim()) return
 
   try {
     loadingPrs.value = true
+    let loadedPrs = null
 
-    const { data } = await api.post('/users/git/pull-requests', {
-      userId: config.value.userId,
-      gitToken: config.value.token,
-      repoPath: config.value.repository?.trim()
-    })
-
-    if (data.success) {
-      pullRequests.value = data.pullRequests ?? []
-      if (pullRequests.value.length === 0) {
-        Notify.create({
-          type: 'info',
-          message: 'No open PRs found.',
-          position: 'top'
+    try {
+      const { data } = await api.post(
+        '/users/git/pull-requests',
+        buildGitAuthPayload({
+          repoPath: config.value.repository.trim()
         })
-      } else {
-        Notify.create({
-          type: 'positive',
-          message: `${pullRequests.value.length} Pull Request(s) loaded.`,
-          position: 'top'
-        })
+      )
+      if (!data?.success) {
+        throw new Error(data?.error || 'Failed to fetch Pull Requests.')
       }
+      loadedPrs = data.pullRequests ?? []
+    } catch (backendError) {
+      if (config.value.provider === 'bitbucket' && isBitbucketCloud.value) {
+        loadedPrs = await fetchBitbucketCloudPullRequests(
+          config.value.repository.trim()
+        )
+      } else {
+        throw backendError
+      }
+    }
+
+    pullRequests.value = loadedPrs ?? []
+    if (pullRequests.value.length === 0) {
+      Notify.create({
+        type: 'info',
+        message: 'No open PRs found.',
+        position: 'top'
+      })
     } else {
       Notify.create({
-        type: 'negative',
-        message: data.error || 'Failed to fetch Pull Requests.',
+        type: 'positive',
+        message: `${pullRequests.value.length} Pull Request(s) loaded.`,
         position: 'top'
       })
     }
@@ -2903,14 +3913,13 @@ const loadPullRequestDiff = async () => {
 
   try {
     loadingPullRequestDiff.value = true
-    const { data } = await api.post('/users/git/pull-request-diff', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token,
-      repoPath: config.value.repository?.trim(),
-      pullNumber: selectedPr.value.number
-    })
+    const { data } = await api.post(
+      '/users/git/pull-request-diff',
+      buildGitAuthPayload({
+        repoPath: config.value.repository?.trim(),
+        pullNumber: selectedPr.value.number
+      })
+    )
     if (data?.success === false) {
       throw new Error(data?.error || 'Failed to load pull request diff.')
     }
@@ -2976,14 +3985,13 @@ const revertMergedPullRequest = async () => {
 
   try {
     revertingPullRequest.value = true
-    const { data } = await api.post('/users/git/revert-pr', {
-      userId: config.value.userId,
-      provider: config.value.provider,
-      hostUrl: config.value.hostUrl,
-      gitToken: config.value.token,
-      repoPath: config.value.repository?.trim(),
-      pullNumber: selectedPr.value.number
-    })
+    const { data } = await api.post(
+      '/users/git/revert-pr',
+      buildGitAuthPayload({
+        repoPath: config.value.repository?.trim(),
+        pullNumber: selectedPr.value.number
+      })
+    )
     if (data?.success === false) {
       throw new Error(data?.error || 'Rollback failed.')
     }
@@ -3030,14 +4038,15 @@ const reviewPr = async action => {
   mergeResult.value = null
 
   try {
-    const { data } = await api.post('/users/git/review-and-merge', {
-      userId: config.value.userId,
-      gitToken: config.value.token,
-      geminiKey: config.value.geminiApiKey,
-      repoPath: config.value.repository?.trim(),
-      pullNumber: selectedPr.value.number,
-      action
-    })
+    const { data } = await api.post(
+      '/users/git/review-and-merge',
+      buildGitAuthPayload({
+        geminiKey: config.value.geminiApiKey,
+        repoPath: config.value.repository?.trim(),
+        pullNumber: selectedPr.value.number,
+        action
+      })
+    )
 
     if (data.success) {
       reviewResult.value = parseReview(data.reviewFeedback ?? data.review)
@@ -3142,13 +4151,369 @@ const confirmMerge = () => {
   showMergeDialog.value = true
 }
 
-// ─── 6. OAuth placeholder ────────────────────────────────────────────────
-const triggerOAuth = () => {
+// ─── 6. OAuth Flow & Callback ──────────────────────────────────────────────
+const generateOAuthState = () => {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID()
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+const buildProviderAuthorizeUrl = ({
+  provider,
+  hostUrl,
+  clientId,
+  flow,
+  scopes,
+  redirectUri,
+  state
+}) => {
+  const defaultHost =
+    {
+      github: 'https://github.com',
+      gitlab: 'https://gitlab.com',
+      bitbucket: 'https://bitbucket.org'
+    }[provider] || ''
+  const baseHost = (hostUrl || defaultHost).replace(/\/+$/, '')
+
+  if (provider === 'github') {
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      state
+    })
+    if (scopes) params.set('scope', scopes)
+    return `${baseHost}/login/oauth/authorize?${params.toString()}`
+  }
+
+  if (provider === 'gitlab') {
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: flow === 'code' ? 'code' : 'token',
+      state
+    })
+    if (scopes) params.set('scope', scopes)
+    return `${baseHost}/oauth/authorize?${params.toString()}`
+  }
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: flow === 'code' ? 'code' : 'token',
+    redirect_uri: redirectUri,
+    state
+  })
+  if (flow === 'code' && scopes) {
+    params.set('scope', scopes)
+  }
+  return `${baseHost}/site/oauth2/authorize?${params.toString()}`
+}
+
+const triggerOAuth = async () => {
+  const provider = config.value.provider
+  const providerOAuth = currentOAuthConfig.value
+  const clientId = providerOAuth.clientId.trim()
+
+  try {
+    oauthLoading.value = true
+    persistOAuthSettings()
+
+    // If Client ID is blank, try backend-initiated OAuth URL first
+    if (!clientId) {
+      try {
+        const { data } = await api.get('/users/git/oauth/authorize', {
+          params: {
+            userId: config.value.userId,
+            provider,
+            hostUrl: config.value.hostUrl,
+            redirectUri: oauthRedirectUri.value
+          }
+        })
+        const backendAuthUrl = data?.authUrl || data?.url || data?.authorizeUrl
+        if (backendAuthUrl) {
+          sessionStorage.setItem(
+            OAUTH_PENDING_KEY,
+            JSON.stringify({
+              state: data?.state || '',
+              provider,
+              flow: 'code',
+              clientId: '',
+              clientSecret: '',
+              redirectUri: oauthRedirectUri.value,
+              hostUrl: config.value.hostUrl,
+              createdAt: Date.now()
+            })
+          )
+          window.location.assign(backendAuthUrl)
+          return
+        }
+      } catch {
+        // Fall through to validation guidance
+      }
+
+      Notify.create({
+        type: 'warning',
+        message: `Enter your ${providerName.value} OAuth Client ID to connect.`,
+        position: 'top'
+      })
+      return
+    }
+
+    const state = generateOAuthState()
+    const flow = supportsImplicitOAuth.value ? providerOAuth.flow : 'code'
+    const scopes =
+      providerOAuth.scopes.trim() || PROVIDER_OAUTH_DEFAULTS[provider].scopes
+
+    sessionStorage.setItem(
+      OAUTH_PENDING_KEY,
+      JSON.stringify({
+        state,
+        provider,
+        flow,
+        clientId,
+        clientSecret: flow === 'code' ? providerOAuth.clientSecret.trim() : '',
+        redirectUri: oauthRedirectUri.value,
+        hostUrl: config.value.hostUrl,
+        createdAt: Date.now()
+      })
+    )
+
+    const authorizeUrl = buildProviderAuthorizeUrl({
+      provider,
+      hostUrl: config.value.hostUrl,
+      clientId,
+      flow,
+      scopes,
+      redirectUri: oauthRedirectUri.value,
+      state
+    })
+    window.location.assign(authorizeUrl)
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        `Failed to start ${providerName.value} OAuth login.`,
+      position: 'top'
+    })
+  } finally {
+    oauthLoading.value = false
+  }
+}
+
+const completeGitOAuthSession = async ({
+  provider,
+  hostUrl,
+  accessToken,
+  expiresIn,
+  scopes,
+  user
+}) => {
+  const activeProvider = provider || config.value.provider || 'github'
+  const defaultHost =
+    {
+      github: 'https://github.com',
+      gitlab: 'https://gitlab.com',
+      bitbucket: 'https://bitbucket.org'
+    }[activeProvider] || ''
+
+  config.value.provider = activeProvider
+  config.value.hostUrl = hostUrl || defaultHost
+  config.value.authType = 'oauth'
+  config.value.token = accessToken
+  config.value.username = user?.username || user?.login || config.value.username
+
+  let profile = user || null
+  if (!profile) {
+    try {
+      profile = await fetchGitProviderProfile(
+        activeProvider,
+        accessToken,
+        config.value.hostUrl
+      )
+    } catch {
+      profile = null
+    }
+  }
+
+  const parsedExpires = Number(expiresIn)
+  const expiresAt =
+    Number.isFinite(parsedExpires) && parsedExpires > 0
+      ? new Date(Date.now() + parsedExpires * 1000).toISOString()
+      : null
+
+  const label =
+    { github: 'GitHub', gitlab: 'GitLab', bitbucket: 'Bitbucket' }[
+      activeProvider
+    ] || 'Git'
+
+  gitSession.value = {
+    connected: true,
+    provider: activeProvider,
+    authMethod: 'OAuth 2.0',
+    username: profile?.username || profile?.login || '',
+    displayName:
+      profile?.displayName ||
+      profile?.display_name ||
+      profile?.name ||
+      profile?.username ||
+      profile?.login ||
+      `${label} OAuth User`,
+    avatarUrl:
+      profile?.avatarUrl ||
+      profile?.avatar_url ||
+      profile?.links?.avatar?.href ||
+      '',
+    accountId:
+      profile?.accountId ||
+      profile?.account_id ||
+      (profile?.id != null ? String(profile.id) : ''),
+    workspaces: profile?.workspaces || [],
+    scopes:
+      scopes ||
+      oauthConfigsByProvider.value[activeProvider]?.scopes ||
+      PROVIDER_OAUTH_DEFAULTS[activeProvider]?.scopes ||
+      '',
+    expiresAt
+  }
+  if (!newRepository.value.namespace && gitSession.value.workspaces.length) {
+    newRepository.value.namespace = gitSession.value.workspaces[0]
+  }
+
+  isconnected.value = true
+  persistGitSession()
+  await loadRepositories()
+  if (config.value.repository?.trim()) {
+    await fetchPullRequests()
+  }
+
   Notify.create({
-    type: 'info',
-    message: `Redirecting to ${config.value.provider.toUpperCase()} authorization…`,
+    type: 'positive',
+    message: `Connected to ${label} via OAuth as ${gitSession.value.displayName}.`,
     position: 'top'
   })
+}
+
+const handleOAuthCallback = async () => {
+  if (typeof window === 'undefined') return false
+
+  const queryParams = new URLSearchParams(window.location.search)
+  const hashString = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash
+  const hashParams = new URLSearchParams(hashString)
+
+  const oauthError = queryParams.get('error') || hashParams.get('error')
+  const oauthErrorDesc =
+    queryParams.get('error_description') || hashParams.get('error_description')
+  const accessToken =
+    hashParams.get('access_token') || queryParams.get('access_token')
+  const authCode = queryParams.get('code')
+  const returnedState = queryParams.get('state') || hashParams.get('state')
+
+  if (!oauthError && !accessToken && !authCode) return false
+
+  // Remove OAuth parameters/tokens from browser URL immediately
+  window.history.replaceState({}, document.title, window.location.pathname)
+
+  const pendingRaw = sessionStorage.getItem(OAUTH_PENDING_KEY)
+  sessionStorage.removeItem(OAUTH_PENDING_KEY)
+  let pending = null
+  if (pendingRaw) {
+    try {
+      pending = JSON.parse(pendingRaw)
+    } catch {
+      pending = null
+    }
+  }
+
+  if (oauthError) {
+    Notify.create({
+      type: 'negative',
+      message: oauthErrorDesc || `OAuth authorization error: ${oauthError}`,
+      position: 'top'
+    })
+    return true
+  }
+
+  if (pending?.state && returnedState && pending.state !== returnedState) {
+    Notify.create({
+      type: 'negative',
+      message: 'OAuth state mismatch. Please try connecting again.',
+      position: 'top'
+    })
+    return true
+  }
+
+  const provider =
+    queryParams.get('provider') || pending?.provider || config.value.provider
+  const providerOAuth =
+    oauthConfigsByProvider.value[provider] ?? currentOAuthConfig.value
+
+  try {
+    oauthLoading.value = true
+
+    if (accessToken) {
+      await completeGitOAuthSession({
+        provider,
+        hostUrl: pending?.hostUrl,
+        accessToken,
+        expiresIn:
+          hashParams.get('expires_in') || queryParams.get('expires_in'),
+        scopes: hashParams.get('scopes') || hashParams.get('scope')
+      })
+      return true
+    }
+
+    if (authCode) {
+      const { data } = await api.post('/users/git/oauth/callback', {
+        userId: config.value.userId,
+        provider,
+        hostUrl: pending?.hostUrl || config.value.hostUrl,
+        code: authCode,
+        redirectUri: pending?.redirectUri || oauthRedirectUri.value,
+        clientId: pending?.clientId || providerOAuth.clientId.trim(),
+        clientSecret: pending?.clientSecret || providerOAuth.clientSecret.trim()
+      })
+
+      const token =
+        data?.accessToken || data?.access_token || data?.gitToken || data?.token
+      if (!token) {
+        throw new Error(
+          data?.error ||
+            `Backend OAuth callback did not return a ${provider} access token.`
+        )
+      }
+
+      await completeGitOAuthSession({
+        provider,
+        hostUrl: pending?.hostUrl || data?.hostUrl,
+        accessToken: token,
+        expiresIn: data?.expiresIn || data?.expires_in,
+        scopes: data?.scopes || data?.scope,
+        user: data?.user
+      })
+      return true
+    }
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        'OAuth callback failed.',
+      position: 'top'
+    })
+  } finally {
+    oauthLoading.value = false
+  }
+  return true
 }
 
 // ─── 7. Copy Webhook URL ──────────────────────────────────────────────────
@@ -3171,8 +4536,19 @@ const copyWebhook = () => {
 }
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────
-onMounted(() => {
-  loadSavedConfig()
+onMounted(async () => {
+  loadOAuthSettings()
+  await loadSavedConfig()
+  const handledOAuth = await handleOAuthCallback()
+  if (!handledOAuth && !config.value.token) {
+    const restored = restoreGitSession(config.value.provider)
+    if (restored) {
+      await loadRepositories()
+      if (config.value.repository?.trim()) {
+        await fetchPullRequests()
+      }
+    }
+  }
 })
 </script>
 

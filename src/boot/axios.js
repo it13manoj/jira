@@ -7,7 +7,12 @@ const api = axios.create({
 
 api.interceptors.request.use(
   config => {
-    const publicEndpoints = ['/auth/login', '/auth/signup']
+    const publicEndpoints = [
+      '/auth/login',
+      '/auth/signup',
+      '/auth/register',
+      '/auth/oauth'
+    ]
     const isPublic = publicEndpoints.some(url => config.url?.includes(url))
 
     if (!isPublic) {
