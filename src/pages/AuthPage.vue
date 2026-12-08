@@ -607,13 +607,45 @@ const startSocialOAuth = async provider => {
     const configuredClientId = oauthClientIds[provider]?.trim()
 
     if (!configuredClientId) {
-      const apiBaseUrl = import.meta.env.API_URL || `${window.location.origin}/api/v1`
-      const authorizeUrl = new URL(
-        `${apiBaseUrl.replace(/\/+$/, '')}/auth/oauth/authorize`
-      )
+      const apiBaseUrl = `${window.location.origin}/api/v1`
+      const authorizeUrl = new URL(`${apiBaseUrl}/auth/oauth/authorize`)
       authorizeUrl.searchParams.set('provider', provider)
       authorizeUrl.searchParams.set('redirectUri', oauthRedirectUri.value)
-      window.location.assign(authorizeUrl.toString())
+
+      const probe = await fetch(authorizeUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual'
+      })
+
+      if (
+        probe.type === 'opaqueredirect' ||
+        (probe.status >= 300 && probe.status < 400)
+      ) {
+        window.location.assign(authorizeUrl.toString())
+        return
+      }
+
+      if (probe.ok) {
+        const contentType = probe.headers.get('content-type') || ''
+        if (contentType.includes('application/json')) {
+          const data = await probe.json()
+          const targetUrl = data?.url || data?.authorizeUrl || data?.redirectUrl
+          if (targetUrl) {
+            window.location.assign(targetUrl)
+            return
+          }
+        }
+        window.location.assign(authorizeUrl.toString())
+        return
+      }
+
+      Notify.create({
+        type: 'warning',
+        message: `${oauthProviderLabel(provider)} backend OAuth returned ${probe.status}. Enter a Client ID in OAuth Client Settings or enable /api/v1/auth/oauth/authorize on the server.`,
+        position: 'top',
+        timeout: 6000
+      })
+      openOAuthSettings(provider)
       return
     }
 
