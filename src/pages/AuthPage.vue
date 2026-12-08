@@ -285,10 +285,11 @@
     <!-- OAuth Client Settings Dialog -->
     <q-dialog v-model="showOAuthSettings" persistent>
       <q-card
-        class="bg-slate-900 text-white"
+        class="text-white"
         style="
           width: min(460px, 94vw);
-          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: #0f172a;
+          border: 1px solid rgba(255, 255, 255, 0.12);
         "
       >
         <q-card-section class="row items-center justify-between q-pb-sm">
