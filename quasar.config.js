@@ -11,10 +11,12 @@ export default defineConfig(ctx => {
     build: {
       target: {},
       vueRouterMode: 'history',
-      env: {
-        API_URL: ctx.dev
-          ? 'http://localhost:9091/api/v1'
-          : 'https://api.wdpcare.com/api/v1'
+      define: {
+        'import.meta.env.API_URL': JSON.stringify(
+          ctx.dev
+            ? 'http://localhost:9091/api/v1'
+            : 'https://api.wdpcare.com/api/v1'
+        )
       }
     },
 

@@ -607,36 +607,13 @@ const startSocialOAuth = async provider => {
     const configuredClientId = oauthClientIds[provider]?.trim()
 
     if (!configuredClientId) {
-      try {
-        const { data } = await api.get('/auth/oauth/authorize', {
-          params: {
-            provider,
-            redirectUri: oauthRedirectUri.value
-          }
-        })
-        const authUrl = data?.authUrl || data?.url || data?.authorizeUrl
-        if (authUrl) {
-          sessionStorage.setItem(
-            OAUTH_PENDING_STORAGE_KEY,
-            JSON.stringify({
-              provider,
-              state: data?.state || '',
-              redirectUri: oauthRedirectUri.value
-            })
-          )
-          window.location.assign(authUrl)
-          return
-        }
-      } catch {
-        // Backend OAuth URL not available; prompt for Client ID
-      }
-
-      Notify.create({
-        type: 'warning',
-        message: `Enter your ${oauthProviderLabel(provider)} OAuth Client ID to sign in.`,
-        position: 'top'
-      })
-      openOAuthSettings(provider)
+      const apiBaseUrl = import.meta.env.API_URL || `${window.location.origin}/api/v1`
+      const authorizeUrl = new URL(
+        `${apiBaseUrl.replace(/\/+$/, '')}/auth/oauth/authorize`
+      )
+      authorizeUrl.searchParams.set('provider', provider)
+      authorizeUrl.searchParams.set('redirectUri', oauthRedirectUri.value)
+      window.location.assign(authorizeUrl.toString())
       return
     }
 
