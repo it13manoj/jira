@@ -127,32 +127,6 @@
                 @click="startSocialOAuth('github')"
               />
             </div>
-            <div class="col-6">
-              <q-btn
-                outline
-                dark
-                no-caps
-                class="full-width btn-social"
-                icon="account_tree"
-                label="GitLab"
-                :loading="oauthLoadingProvider === 'gitlab'"
-                :disable="loading || !!oauthLoadingProvider"
-                @click="startSocialOAuth('gitlab')"
-              />
-            </div>
-            <div class="col-6">
-              <q-btn
-                outline
-                dark
-                no-caps
-                class="full-width btn-social"
-                icon="token"
-                label="Bitbucket"
-                :loading="oauthLoadingProvider === 'bitbucket'"
-                :disable="loading || !!oauthLoadingProvider"
-                @click="startSocialOAuth('bitbucket')"
-              />
-            </div>
           </div>
 
           <div class="row justify-end q-mt-xs">
@@ -314,7 +288,7 @@
             readonly
             :model-value="oauthRedirectUri"
             label="Redirect / Callback URI"
-            hint="Register this URL in Google Cloud Console, GitHub, GitLab, or Bitbucket."
+            hint="Register this URL in Google Cloud Console or GitHub."
           >
             <template #append>
               <q-btn
@@ -333,7 +307,7 @@
             :options="[
               { label: 'Authorization Code (Backend Callback)', value: 'code' },
               {
-                label: 'Browser Token / ID Token (Google, GitLab, Bitbucket)',
+                label: 'Browser Token / ID Token (Google)',
                 value: 'token'
               }
             ]"
@@ -361,22 +335,6 @@
             dense
             label="GitHub OAuth Client ID"
             placeholder="Ov23li..."
-          />
-
-          <q-input
-            v-model="oauthClientIds.gitlab"
-            dark
-            outlined
-            dense
-            label="GitLab Application ID"
-          />
-
-          <q-input
-            v-model="oauthClientIds.bitbucket"
-            dark
-            outlined
-            dense
-            label="Bitbucket OAuth Consumer Key"
           />
         </q-card-section>
 
