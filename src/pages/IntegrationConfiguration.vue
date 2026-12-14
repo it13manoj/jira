@@ -239,17 +239,17 @@
                     :label="
                       config.bitbucketTokenType === 'basic'
                         ? 'Bitbucket Username or Atlassian Email *'
-                        : 'Bitbucket Workspace Slug (Optional for Access Tokens)'
+                        : 'Bitbucket Workspace Slug or workspace/repo'
                     "
                     :placeholder="
                       config.bitbucketTokenType === 'basic'
                         ? 'e.g., my-username or user@company.com'
-                        : 'e.g., my-workspace (optional)'
+                        : 'e.g., my-workspace or my-workspace/my-repo'
                     "
                     :hint="
                       config.bitbucketTokenType === 'basic'
                         ? 'Use your Bitbucket username for App Passwords, or Atlassian email for API Tokens.'
-                        : 'Optional workspace slug if your Access Token is scoped to a single workspace.'
+                        : 'Required for Workspace Access Tokens (my-workspace) or Repository Access Tokens (my-workspace/my-repo).'
                     "
                     :rules="[
                       val =>
@@ -2347,12 +2347,53 @@ const buildBitbucketAuthHeader = (
   return { Authorization: `Bearer ${token}` }
 }
 
+const parseBitbucketTarget = (
+  rawUserInput = config.value.username,
+  rawRepoInput = config.value.repository
+) => {
+  const sanitize = val =>
+    (val || '')
+      .trim()
+      .replace(/^https?:\/\/(?:[^@/]+@)?bitbucket\.org\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '')
+
+  const userClean = sanitize(rawUserInput)
+  const repoClean = sanitize(rawRepoInput)
+
+  let workspace = ''
+  let repoPath = ''
+
+  if (repoClean) {
+    const repoParts = repoClean.split('/').filter(Boolean)
+    if (repoParts.length >= 2) {
+      workspace = repoParts[0]
+      repoPath = `${repoParts[0]}/${repoParts[1]}`
+    } else if (repoParts.length === 1) {
+      workspace = repoParts[0]
+    }
+  }
+
+  if (userClean && !userClean.includes('@')) {
+    const userParts = userClean.split('/').filter(Boolean)
+    if (userParts.length >= 2) {
+      if (!workspace) workspace = userParts[0]
+      if (!repoPath) repoPath = `${userParts[0]}/${userParts[1]}`
+    } else if (userParts.length === 1 && !workspace) {
+      workspace = userParts[0]
+    }
+  }
+
+  return { workspace, repoPath }
+}
+
 const buildGitAuthPayload = (extra = {}) => ({
   userId: config.value.userId,
   provider: config.value.provider,
   hostUrl: config.value.hostUrl,
   authType: config.value.authType,
   gitToken: config.value.token,
+  repoPath: config.value.repository?.trim() || '',
   gitUsername:
     config.value.provider === 'bitbucket'
       ? config.value.username?.trim() || ''
@@ -2543,33 +2584,37 @@ const fetchBitbucketProfileAndWorkspaces = async () => {
   }
 
   let workspaces = []
-  try {
-    const wsResponse = await fetch(
-      'https://api.bitbucket.org/2.0/workspaces?pagelen=20',
-      { headers }
-    )
-    if (wsResponse.status === 401 && isBasicAuth) {
-      throw new Error(
-        'Bitbucket authentication failed (401). Check your token or credentials.'
-      )
+  const workspaceEndpoints = [
+    'https://api.bitbucket.org/2.0/workspaces?pagelen=20',
+    'https://api.bitbucket.org/2.0/user/workspaces?pagelen=20',
+    'https://api.bitbucket.org/2.0/user/permissions/workspaces?pagelen=20'
+  ]
+  for (const wsUrl of workspaceEndpoints) {
+    try {
+      const wsResponse = await fetch(wsUrl, { headers })
+      if (wsResponse.status === 401 && isBasicAuth) {
+        throw new Error(
+          'Bitbucket authentication failed (401). Check your username/email and App Password or API Token.'
+        )
+      }
+      if (wsResponse.ok) {
+        const wsData = await wsResponse.json()
+        const found = (wsData?.values || [])
+          .map(item => item?.slug || item?.workspace?.slug)
+          .filter(Boolean)
+        workspaces = Array.from(new Set([...workspaces, ...found]))
+        if (workspaces.length) break
+      }
+    } catch (err) {
+      if (isBasicAuth && err.message?.includes('401')) throw err
     }
-    if (wsResponse.ok) {
-      const wsData = await wsResponse.json()
-      workspaces = (wsData?.values || [])
-        .map(workspace => workspace?.slug)
-        .filter(Boolean)
-    }
-  } catch (err) {
-    if (isBasicAuth && err.message?.includes('401')) throw err
   }
 
-  // Repository/Workspace Access Tokens may return 401/403 on /user and /workspaces,
-  // so fall back to checking repository membership, workspace slug, or configured repository access before failing.
+  // Repository/Workspace Access Tokens may return 401/403/404 on /user and /workspaces,
+  // so fall back to checking repository membership, workspace slug, or workspace/repo access before failing.
   if (!profile && !workspaces.length) {
-    const wsSlug =
-      !isBasicAuth && config.value.username?.trim() && !config.value.username.includes('@')
-        ? config.value.username.trim()
-        : ''
+    const { workspace: parsedWs, repoPath: parsedRepo } =
+      parseBitbucketTarget()
     const repoCheck = await fetch(
       'https://api.bitbucket.org/2.0/repositories?role=member&pagelen=1',
       { headers }
@@ -2580,35 +2625,56 @@ const fetchBitbucketProfileAndWorkspaces = async () => {
       if (firstRepo?.workspace?.slug) {
         workspaces = [firstRepo.workspace.slug]
       }
-    } else if (wsSlug) {
+    } else if (parsedWs && !parsedRepo) {
       const wsReposCheck = await fetch(
-        `https://api.bitbucket.org/2.0/repositories/${encodeURIComponent(wsSlug)}?pagelen=1`,
+        `https://api.bitbucket.org/2.0/repositories/${encodeURIComponent(parsedWs)}?pagelen=1`,
         { headers }
       )
       if (!wsReposCheck.ok) {
         throw new Error(
-          `Bitbucket rejected the token (${wsReposCheck.status}) for workspace "${wsSlug}".`
+          `Bitbucket returned ${wsReposCheck.status} for workspace "${parsedWs}". For Repository Access Tokens, enter workspace/repo (e.g., ${parsedWs}/my-repo).`
         )
       }
-      workspaces = [wsSlug]
-    } else if (config.value.repository?.trim()) {
-      const repoPath = config.value.repository.trim().replace(/^\/+|\/+$/g, '')
+      workspaces = [parsedWs]
+    } else if (parsedRepo) {
       const singleRepoCheck = await fetch(
-        `https://api.bitbucket.org/2.0/repositories/${repoPath}`,
+        `https://api.bitbucket.org/2.0/repositories/${parsedRepo}`,
         { headers }
       )
-      if (!singleRepoCheck.ok) {
+      if (!singleRepoCheck.ok && parsedWs) {
+        const wsFallback = await fetch(
+          `https://api.bitbucket.org/2.0/repositories/${encodeURIComponent(parsedWs)}?pagelen=1`,
+          { headers }
+        )
+        if (wsFallback.ok) {
+          workspaces = [parsedWs]
+        } else {
+          throw new Error(
+            `Bitbucket rejected the token (${singleRepoCheck.status}) for "${parsedRepo}". Verify the token scopes (repository:read) and workspace/repo slug.`
+          )
+        }
+      } else if (!singleRepoCheck.ok) {
         throw new Error(
           `Bitbucket rejected the token (${singleRepoCheck.status}). Verify token permissions or credential type.`
         )
+      } else {
+        const singleRepo = await singleRepoCheck.json()
+        if (singleRepo?.full_name && !config.value.repository?.trim()) {
+          config.value.repository = singleRepo.full_name
+        }
+        if (singleRepo?.workspace?.slug) {
+          workspaces = [singleRepo.workspace.slug]
+        } else if (parsedWs) {
+          workspaces = [parsedWs]
+        }
       }
-      const singleRepo = await singleRepoCheck.json()
-      if (singleRepo?.workspace?.slug) {
-        workspaces = [singleRepo.workspace.slug]
-      }
-    } else if (repoCheck.status === 401 || repoCheck.status === 403 || repoCheck.status === 404) {
+    } else if (
+      repoCheck.status === 401 ||
+      repoCheck.status === 403 ||
+      repoCheck.status === 404
+    ) {
       throw new Error(
-        `Bitbucket could not list repositories (${repoCheck.status}). Enter your Bitbucket Workspace Slug or workspace/repo path for scoped Access Tokens.`
+        `Bitbucket could not list repositories (${repoCheck.status}). Enter your Workspace Slug (e.g., my-workspace) or workspace/repo path, or switch to Basic Auth for user API tokens.`
       )
     }
   }
@@ -2705,34 +2771,37 @@ const fetchBitbucketCloudRepositories = async () => {
   }
 
   // 2. Fallback for Workspace / Repository Access Tokens (where ?role=member returns 404 or 403)
+  const { workspace: parsedWs, repoPath: parsedRepo } = parseBitbucketTarget()
   const candidateWorkspaces = new Set(
     (gitSession.value.workspaces || []).filter(Boolean)
   )
   if (newRepository.value.namespace?.trim()) {
     candidateWorkspaces.add(newRepository.value.namespace.trim())
   }
-  if (config.value.username?.trim() && !config.value.username.includes('@')) {
-    candidateWorkspaces.add(config.value.username.trim())
-  }
-  const repoTrimmed = config.value.repository?.trim().replace(/^\/+|\/+$/g, '')
-  if (repoTrimmed && repoTrimmed.includes('/')) {
-    candidateWorkspaces.add(repoTrimmed.split('/')[0])
+  if (parsedWs) {
+    candidateWorkspaces.add(parsedWs)
   }
 
   if (candidateWorkspaces.size === 0) {
-    try {
-      const wsRes = await fetch(
-        'https://api.bitbucket.org/2.0/workspaces?pagelen=20',
-        { headers }
-      )
-      if (wsRes.ok) {
-        const wsData = await wsRes.json()
-        for (const ws of wsData?.values || []) {
-          if (ws?.slug) candidateWorkspaces.add(ws.slug)
+    const wsDiscoveryUrls = [
+      'https://api.bitbucket.org/2.0/workspaces?pagelen=20',
+      'https://api.bitbucket.org/2.0/user/workspaces?pagelen=20',
+      'https://api.bitbucket.org/2.0/user/permissions/workspaces?pagelen=20'
+    ]
+    for (const wsUrl of wsDiscoveryUrls) {
+      try {
+        const wsRes = await fetch(wsUrl, { headers })
+        if (wsRes.ok) {
+          const wsData = await wsRes.json()
+          for (const item of wsData?.values || []) {
+            const slug = item?.slug || item?.workspace?.slug
+            if (slug) candidateWorkspaces.add(slug)
+          }
+          if (candidateWorkspaces.size > 0) break
         }
+      } catch {
+        // Ignore and continue to next discovery endpoint
       }
-    } catch {
-      // Ignore and continue to single-repo fallback
     }
   }
 
@@ -2764,20 +2833,23 @@ const fetchBitbucketCloudRepositories = async () => {
   }
 
   // 3. Single-repository fallback for Repository Access Tokens
-  if (repoTrimmed && repoTrimmed.includes('/')) {
+  if (parsedRepo) {
     const singleRes = await fetch(
-      `https://api.bitbucket.org/2.0/repositories/${repoTrimmed}`,
+      `https://api.bitbucket.org/2.0/repositories/${parsedRepo}`,
       { headers }
     )
     if (singleRes.ok) {
       const singleRepo = await singleRes.json()
+      if (singleRepo?.full_name && !config.value.repository?.trim()) {
+        config.value.repository = singleRepo.full_name
+      }
       return [singleRepo]
     }
     lastStatus = singleRes.status
   }
 
   throw new Error(
-    `Bitbucket API returned ${lastStatus} while loading repositories. Enter your Bitbucket Workspace Slug or workspace/repo path.`
+    `Bitbucket API returned ${lastStatus} while loading repositories. Enter your Bitbucket Workspace Slug (e.g., my-workspace) or workspace/repo path (for Repository Access Tokens), or use Basic Auth with your email for Atlassian User API Tokens.`
   )
 }
 
