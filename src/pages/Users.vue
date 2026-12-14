@@ -755,7 +755,8 @@ const fetchRoles = async () => {
       const isAdmin = item.roleName === 'ROLE_ADMIN'
 
       return {
-        id: item.Id,
+        id: item.id ?? item.Id,
+        roleName: item.roleName,
         name: formattedName,
         description: isAdmin
           ? 'Full system access and settings.'
@@ -789,7 +790,7 @@ const fetchUsers = async () => {
         : 'USERS'
 
       const mappedUser = {
-        id: user.Id,
+        id: user.id ?? user.Id,
         name: fullName,
         email: user.email,
         roles: [formattedRole], // Wrapped in an array for template compatibility
@@ -797,7 +798,8 @@ const fetchUsers = async () => {
       }
       users.value = [mappedUser]
     } else {
-      const response = await api.get('/admin/users')
+      const endpoint = userRole.value === 'ROLE_ADMIN' ? '/admin/users' : '/users'
+      const response = await api.get(endpoint)
       users.value = response.data.map(item => {
         const fullName =
           item.firstName || item.lastName
@@ -808,7 +810,7 @@ const fetchUsers = async () => {
           : 'USERS'
 
         return {
-          id: item.Id,
+          id: item.id ?? item.Id,
           name: fullName,
           email: item.email,
           roles: [formattedRole], // Wrapped in an array for multi-chip compatibility
@@ -1007,38 +1009,60 @@ const deleteRole = role => {
 
 const saveUser = async () => {
   try {
-    // 1. Map role selection (e.g., role ID from selection, or find ID by name)
-    // Assuming userForm.value.roleId holds the numeric ID (e.g., 1 for ADMIN)
-    const selectedRoleId = userForm.value.roleId || 1
+    const fullNameParts = (userForm.value.name || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+    const firstName = fullNameParts[0] || ''
+    const lastName = fullNameParts.slice(1).join(' ')
 
-    // 2. Prepare payload matching your API's expected structure
+    const selectedRoleName = Array.isArray(userForm.value.roles)
+      ? userForm.value.roles[0]
+      : null
+    const matchedRole = selectedRoleName
+      ? roles.value.find(
+          r => r.name?.toLowerCase() === selectedRoleName.toLowerCase()
+        )
+      : null
+
+    const rolePayload = userForm.value.roleId
+      ? { id: Number(userForm.value.roleId) }
+      : matchedRole?.id
+        ? {
+            id: Number(matchedRole.id),
+            ...(matchedRole.roleName ? { roleName: matchedRole.roleName } : {})
+          }
+        : selectedRoleName
+          ? {
+              roleName: `ROLE_${selectedRoleName.toUpperCase().replace(/\s+/g, '')}`
+            }
+          : { id: 2 }
+
     const payload = {
-      username: userForm.value.username,
-      email: userForm.value.email,
-      role: {
-        Id: Number(selectedRoleId)
-      }
+      username: userForm.value.username?.trim(),
+      email: userForm.value.email?.trim(),
+      firstName,
+      lastName,
+      enabled: userForm.value.status !== 'Inactive',
+      role: rolePayload
     }
 
-    // 3. Send request to backend
     const response = await api.post('/users/create', payload)
     const newUser = response.data
 
-    // 4. Map returned user to your local state
     const formattedUser = {
-      id: newUser.Id || newUser.id,
+      id: newUser?.id ?? newUser?.Id ?? Date.now(),
       name:
-        newUser.firstName || newUser.lastName
+        newUser?.firstName || newUser?.lastName
           ? `${newUser.firstName || ''} ${newUser.lastName || ''}`.trim()
-          : newUser.username,
-      email: newUser.email,
-      roles: newUser.role?.roleName
+          : newUser?.username || payload.username,
+      email: newUser?.email || payload.email,
+      roles: newUser?.role?.roleName
         ? [newUser.role.roleName.replace('ROLE_', '')]
-        : ['USER'],
-      status: newUser.enabled !== false ? 'Active' : 'Inactive'
+        : [selectedRoleName || 'USER'],
+      status: newUser?.enabled !== false ? 'Active' : 'Inactive'
     }
 
-    // 5. Update UI state and notify
     users.value.push(formattedUser)
 
     Notify.create({
@@ -1050,9 +1074,12 @@ const saveUser = async () => {
     activeTab.value = 'user-list'
   } catch (error) {
     console.error('Error creating user:', error)
+    const backendMessage =
+      error.response?.data?.message ||
+      (typeof error.response?.data === 'string' ? error.response.data : null)
     Notify.create({
       type: 'negative',
-      message: error.response?.data?.message || 'Failed to create user account'
+      message: backendMessage || 'Failed to create user account'
     })
   }
 }
