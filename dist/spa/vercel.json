@@ -5,7 +5,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self' https://api.wdpcare.com; connect-src 'self' https://api.wdpcare.com https://api.bitbucket.org https://api.github.com https://gitlab.com ws: wss:; img-src 'self' data: https:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
+          "value": "default-src 'self' https://173-212-235-87.sslip.io; connect-src 'self' https://173-212-235-87.sslip.io https://api.bitbucket.org https://api.github.com https://gitlab.com ws: wss:; img-src 'self' data: https:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
         }
       ]
     }
@@ -13,7 +13,7 @@
   "rewrites": [
     {
       "source": "/api/v1/:path*",
-      "destination": "https://api.wdpcare.com/api/v1/:path*"
+      "destination": "https://173-212-235-87.sslip.io/api/v1/:path*"
     },
     {
       "source": "/(.*)",

@@ -53,8 +53,26 @@
     </div>
 
     <div v-else class="row q-col-gutter-lg q-mb-lg">
+      <!-- Read-only notice for non-integration roles -->
+      <div v-if="!canManageIntegration" class="col-12">
+        <q-banner class="bg-slate-800 text-white border-glass rounded-card">
+          <template #avatar>
+            <q-icon name="lock" color="amber" />
+          </template>
+          <div class="text-weight-medium">
+            Shared Git Project View (Read-Only)
+          </div>
+          <div class="text-caption text-grey-4">
+            Only Admin, Manager, and HR roles can view or modify Git credentials and integration settings.
+            <span v-if="config.repository">
+              Shared repository: <strong>{{ config.repository }}</strong>
+            </span>
+          </div>
+        </q-banner>
+      </div>
+
       <!-- Left Column: Provider & Authentication Settings -->
-      <div class="col-12 col-lg-8">
+      <div v-if="canManageIntegration" class="col-12 col-lg-8">
         <q-card
           class="bg-slate-800 text-white border-glass rounded-card q-mb-md"
         >
@@ -2010,6 +2028,9 @@ import { ref, computed, onMounted } from 'vue'
 import { Notify, copyToClipboard } from 'quasar'
 import { api } from '@/boot/axios'
 import CodeEditor from '@/components/CodeEditor.vue'
+import { hasIntegrationAccess } from '../utils/auth'
+
+const canManageIntegration = computed(() => hasIntegrationAccess())
 
 // ─── UI state ──────────────────────────────────────────────────────────────
 const isconnected = ref(false)
@@ -2047,7 +2068,7 @@ const configFormRef = ref(null)
 const createRepositoryFormRef = ref(null)
 const createBranchFormRef = ref(null)
 const rejectReasonRef = ref(null)
-const webhookUrl = ref('https://api.wdpcare.com/api/v1/users/git/webhook')
+const webhookUrl = ref('https://173-212-235-87.sslip.io/api/v1/users/git/webhook')
 
 // userId read from localStorage (set during login)
 const userId =
@@ -2485,13 +2506,14 @@ const fetchBitbucketProfileAndWorkspaces = async () => {
 
   const headers = buildBitbucketAuthHeader()
   let profile = null
+  const isBasicAuth = config.value.bitbucketTokenType === 'basic'
 
   const userResponse = await fetch('https://api.bitbucket.org/2.0/user', {
     headers
   })
-  if (userResponse.status === 401) {
+  if (userResponse.status === 401 && isBasicAuth) {
     throw new Error(
-      'Bitbucket authentication failed (401). Check your token, username, or email.'
+      'Bitbucket authentication failed (401). Check your username/email and App Password.'
     )
   }
   if (userResponse.ok) {
@@ -2504,7 +2526,7 @@ const fetchBitbucketProfileAndWorkspaces = async () => {
       'https://api.bitbucket.org/2.0/workspaces?pagelen=20',
       { headers }
     )
-    if (wsResponse.status === 401) {
+    if (wsResponse.status === 401 && isBasicAuth) {
       throw new Error(
         'Bitbucket authentication failed (401). Check your token or credentials.'
       )
@@ -2516,27 +2538,41 @@ const fetchBitbucketProfileAndWorkspaces = async () => {
         .filter(Boolean)
     }
   } catch (err) {
-    if (err.message?.includes('401')) throw err
+    if (isBasicAuth && err.message?.includes('401')) throw err
   }
 
-  // Repository/Workspace Access Tokens may lack `account` scope (403 on /user and /workspaces),
-  // so fall back to checking repository membership access before failing.
+  // Repository/Workspace Access Tokens may return 401/403 on /user and /workspaces,
+  // so fall back to checking repository membership or configured repository access before failing.
   if (!profile && !workspaces.length) {
     const repoCheck = await fetch(
       'https://api.bitbucket.org/2.0/repositories?role=member&pagelen=1',
       { headers }
     )
-    if (repoCheck.status === 401 || repoCheck.status === 403) {
-      throw new Error(
-        `Bitbucket rejected the token (${repoCheck.status}). Verify token permissions or credential type.`
-      )
-    }
     if (repoCheck.ok) {
       const repoData = await repoCheck.json()
       const firstRepo = repoData?.values?.[0]
       if (firstRepo?.workspace?.slug) {
         workspaces = [firstRepo.workspace.slug]
       }
+    } else if (config.value.repository?.trim()) {
+      const repoPath = config.value.repository.trim().replace(/^\/+|\/+$/g, '')
+      const singleRepoCheck = await fetch(
+        `https://api.bitbucket.org/2.0/repositories/${repoPath}`,
+        { headers }
+      )
+      if (!singleRepoCheck.ok) {
+        throw new Error(
+          `Bitbucket rejected the token (${singleRepoCheck.status}). Verify token permissions or credential type.`
+        )
+      }
+      const singleRepo = await singleRepoCheck.json()
+      if (singleRepo?.workspace?.slug) {
+        workspaces = [singleRepo.workspace.slug]
+      }
+    } else if (repoCheck.status === 401 || repoCheck.status === 403) {
+      throw new Error(
+        `Bitbucket rejected the token (${repoCheck.status}). Use OAuth/App Password or enter workspace/repo path for scoped Repository Access Tokens.`
+      )
     }
   }
 
@@ -2912,6 +2948,14 @@ const logoutGitProvider = () => {
 const loadSavedConfig = async () => {
   try {
     loadingConfig.value = true
+    if (!canManageIntegration.value) {
+      const { data } = await api.get('/users/git/shared-config')
+      if (data?.success && data.config?.repoPath) {
+        config.value.repository = data.config.repoPath
+        isconnected.value = true
+      }
+      return
+    }
     const { data } = await api.get('/users/git/config', {
       params: { userId: config.value.userId }
     })

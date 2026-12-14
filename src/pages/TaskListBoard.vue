@@ -37,6 +37,7 @@
         class="col-12 col-md-auto row items-center justify-end q-gutter-x-sm"
       >
         <q-btn
+          v-if="canManageStages"
           color="primary"
           icon="add"
           :label="$q.screen.gt.xs ? 'Add Custom List' : 'Add List'"
@@ -171,6 +172,7 @@
 
                 <!-- Move Task Dropdown -->
                 <q-btn-dropdown
+                  v-if="canMoveTask(task)"
                   dense
                   flat
                   size="sm"
@@ -192,6 +194,9 @@
                     </q-item>
                   </q-list>
                 </q-btn-dropdown>
+                <q-badge v-else :color="getStageBadgeColor(task.status)">
+                  {{ task.status }}
+                </q-badge>
               </div>
             </q-card>
           </q-card-section>
@@ -199,7 +204,7 @@
       </div>
 
       <!-- Quick Add New Column Placeholder Button -->
-      <div class="col-auto">
+      <div v-if="canManageStages" class="col-auto">
         <q-btn
           outline
           color="primary"
@@ -274,6 +279,7 @@
         <template #body-cell-status="props">
           <q-td :props="props">
             <q-select
+              v-if="canMoveTask(props.row)"
               v-model="props.row.status"
               :options="stageNames"
               dense
@@ -288,6 +294,9 @@
                 </q-badge>
               </template>
             </q-select>
+            <q-badge v-else :color="getStageBadgeColor(props.row.status)">
+              {{ props.row.status }}
+            </q-badge>
           </q-td>
         </template>
 
@@ -358,6 +367,14 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, useQuasar } from 'quasar'
 import { api } from '@/boot/axios'
+import { getCurrentUserId, hasManagementAccess } from '../utils/auth'
+
+const canManageStages = computed(() => hasManagementAccess())
+const canMoveTask = task => {
+  if (hasManagementAccess()) return true
+  const currentUserId = getCurrentUserId()
+  return Boolean(currentUserId && task?.assignToId && String(task.assignToId) === currentUserId)
+}
 
 const $q = useQuasar()
 const route = useRoute()
@@ -396,11 +413,13 @@ onMounted(() => {
 
 const stageNames = computed(() => stages.value.map(s => s.name))
 
-const projectFilterOptions = [
-  'All Projects',
-  'NextGen Web App',
-  'Spring Boot Migration'
-]
+const projectFilterOptions = computed(() => {
+  const names = new Set(['All Projects'])
+  for (const t of tasks.value) {
+    if (t.project && t.project !== 'N/A') names.add(t.project)
+  }
+  return Array.from(names)
+})
 
 const tasks = ref([])
 
@@ -496,22 +515,32 @@ const getTasksByStage = stageName => {
 
 const changeTaskStage = async (task, newStage) => {
   const oldStage = task.status
-
-  await api.patch(`/users/tasks/change-stage/${task.id}`, {
-    Id: newStage.value
-  })
-  task.status = newStage.name
-  Notify.create({
-    type: 'positive',
-    message: `${task.key} moved from "${oldStage}" to "${newStage.name}"`
-  })
+  try {
+    await api.patch(`/users/tasks/change-stage/${task.id}`, {
+      Id: newStage.value
+    })
+    task.status = newStage.name
+    Notify.create({
+      type: 'positive',
+      message: `${task.key} moved from "${oldStage}" to "${newStage.name}"`
+    })
+  } catch (error) {
+    task.status = oldStage
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'You do not have permission to move this ticket.'
+    })
+  }
 }
 
-const onStatusChange = (task, newStage) => {
-  Notify.create({
-    type: 'positive',
-    message: `Updated ${task.key} status to ${newStage}`
-  })
+const onStatusChange = (task, newStageName) => {
+  const targetStage = stages.value.find(s => s.name === newStageName)
+  if (targetStage) {
+    changeTaskStage(task, targetStage)
+  }
 }
 
 const getStageBadgeColor = stageName => {
@@ -553,6 +582,7 @@ const fetchTasksFromAPI = async () => {
         key: `${projectKey}-${taskId}`, // Generates 'BPS-1'
         project: task.projects?.projectName || 'N/A', // Extracts 'BPSC'
         title: task.Summary || task.description || 'No Summary', // Extracts 'test'
+        assignToId: task.assignTo?.Id ?? task.assignTo?.id ?? null,
         assignee:
           task.assignTo?.username || // Extracts 'newadmin'
           `${task.assignTo?.firstName || ''} ${task.assignTo?.lastName || ''}`.trim() ||

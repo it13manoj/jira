@@ -141,16 +141,16 @@
                     flat
                     round
                     dense
-                    icon="photo_camera"
+                    icon="attach_file"
                     color="grey-7"
                     @click="triggerFileInput"
                   >
-                    <q-tooltip>Attach Image</q-tooltip>
+                    <q-tooltip>Attach Image or Document</q-tooltip>
                   </q-btn>
                   <input
                     ref="fileInput"
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.pdf,.doc,.docx,.txt"
                     class="hidden"
                     @change="handleFileUpload"
                   />
@@ -266,6 +266,7 @@
                 <q-select
                   v-model="task.assignee"
                   :options="teamMembers"
+                  :disable="!canManageTaskDetails"
                   emit-value
                   map-options
                   dense
@@ -297,6 +298,7 @@
                 <q-select
                   v-model="task.reporter"
                   :options="teamMembers"
+                  :disable="!canManageTaskDetails"
                   emit-value
                   map-options
                   dense
@@ -311,6 +313,7 @@
                 <q-select
                   v-model="task.priority"
                   :options="['Highest', 'High', 'Medium', 'Low']"
+                  :disable="!canManageTaskDetails"
                   dense
                   outlined
                   options-dense
@@ -325,23 +328,26 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
+import { api } from '@/boot/axios'
+import { hasManagementAccess } from '../utils/auth'
 
 const route = useRoute()
 const router = useRouter()
+const canManageTaskDetails = computed(() => hasManagementAccess())
 
-// Get current projectId from route params (/project/:projectId/view/tasks/:taskId)
-const activeProjectId = computed(() => route.params.projectId || '1')
+// Get current projectId and taskId from route params (/project/:projectId/view/tasks/:taskId)
+const activeProjectId = computed(() => route.params.projectId || route.params.id || '1')
+const activeTaskId = computed(() => route.params.taskId || null)
 
 // Navigation Handler to return to the board list
 const goBackToBoard = () => {
   if (window.history.length > 1) {
     router.back()
   } else {
-    // Fallback directly to board route if arriving via direct link/refresh
-    router.push(`/project/${activeProjectId.value}/view/tasks`)
+    router.push('/view/tasks')
   }
   Notify.create({
     type: 'info',
@@ -352,32 +358,19 @@ const goBackToBoard = () => {
 const fileInput = ref(null)
 const showMentionOptions = ref(false)
 
-const teamMembers = [
-  { label: 'John Doe (Backend Lead)', value: 'John Doe' },
-  { label: 'Sarah Smith (Frontend Lead)', value: 'Sarah Smith' },
-  { label: 'Alex Johnson (DevOps)', value: 'Alex Johnson' },
-  { label: 'Michael Brown (QA Tester)', value: 'Michael Brown' }
-]
+const teamMembers = ref([])
 
 const task = ref({
-  key: 'NWA-102',
-  title: 'Implement Jira-Style Task Detail & Activity View',
-  description:
-    'Create a full task management layout allowing team members to add inline comments, upload screenshots, attach reference links, and tag assignee/reporter members directly.',
-  status: 'In Progress',
-  assignee: 'Sarah Smith',
-  reporter: 'John Doe',
-  priority: 'High',
-  comments: [
-    {
-      id: 1,
-      author: 'John Doe',
-      text: 'Please ensure we support multiple image uploads and link tagging for QA reports.',
-      timestamp: 'Today at 10:15 AM',
-      image: null,
-      link: 'https://jira.atlassian.com'
-    }
-  ]
+  id: null,
+  projectId: null,
+  key: 'TASK',
+  title: 'Loading task...',
+  description: '',
+  status: 'Open',
+  assignee: '',
+  reporter: '',
+  priority: 'Medium',
+  comments: []
 })
 
 const newComment = ref({
@@ -389,15 +382,85 @@ const newComment = ref({
 const getStatusColor = status => {
   switch (status) {
     case 'Done':
+    case 'Production':
       return 'positive'
     case 'In Progress':
+    case 'Dev':
       return 'warning'
     case 'To Do':
+    case 'Open':
       return 'blue-grey'
     default:
       return 'grey'
   }
 }
+
+const loadTaskDetails = async () => {
+  if (!activeTaskId.value) return
+  try {
+    const { data } = await api.get(`/users/tasks/${activeTaskId.value}`)
+    const tId = data.Id ?? data.id ?? activeTaskId.value
+    const projKey = data.projects?.projectKey || 'TASK'
+    task.value = {
+      ...task.value,
+      id: tId,
+      projectId: data.projects?.Id ?? data.projects?.id ?? activeProjectId.value,
+      key: `${projKey}-${tId}`,
+      title: data.Summary || data.summary || 'Untitled Task',
+      description: data.description || '',
+      status: data.stages?.stagesName || 'Open',
+      assignee: data.assignTo?.username || data.assignTo?.email || '',
+      reporter: data.createdBy?.username || data.createdBy?.email || '',
+      priority: data.priority?.priority || 'Medium'
+    }
+  } catch (error) {
+    console.warn('Could not load task details:', error?.message)
+  }
+}
+
+const loadTaskComments = async () => {
+  if (!activeTaskId.value) return
+  try {
+    const { data } = await api.get(`/users/comments/task/${activeTaskId.value}`)
+    const list = Array.isArray(data) ? data : []
+    task.value.comments = list
+      .slice()
+      .reverse()
+      .map(c => ({
+        id: c.Id ?? c.id,
+        author:
+          c.createdBy?.firstName ||
+          c.createdBy?.username ||
+          c.createdBy?.email ||
+          'Team Member',
+        text: c.statements || '',
+        timestamp: c.createdAt ? new Date(c.createdAt).toLocaleString() : '',
+        image: null,
+        link: ''
+      }))
+  } catch (error) {
+    console.warn('Could not load task comments:', error?.message)
+  }
+}
+
+const loadTeamMembers = async () => {
+  try {
+    const { data } = await api.get('/users')
+    const list = Array.isArray(data) ? data : []
+    teamMembers.value = list.map(u => ({
+      label: u.firstName || u.username || u.email,
+      value: u.username || u.email
+    }))
+  } catch {
+    teamMembers.value = []
+  }
+}
+
+onMounted(() => {
+  loadTaskDetails()
+  loadTaskComments()
+  loadTeamMembers()
+})
 
 // Media & Attachment Handlers
 const triggerFileInput = () => fileInput.value.click()
@@ -434,25 +497,58 @@ const insertMention = userName => {
   showMentionOptions.value = false
 }
 
-// Save Comment
-const addComment = () => {
+// Save Comment & Optional Document/Image Attachment
+const addComment = async () => {
   if (!newComment.value.text && !newComment.value.imagePreview) {
-    Notify.create({ type: 'warning', message: 'Comment cannot be empty' })
+    Notify.create({ type: 'warning', message: 'Comment or attachment is required' })
     return
   }
 
-  task.value.comments.unshift({
-    id: Date.now(),
-    author: 'John Doe', // Current logged-in user
-    text: newComment.value.text,
-    timestamp: 'Just now',
-    image: newComment.value.imagePreview,
-    link: newComment.value.link
-  })
+  try {
+    const taskRef = activeTaskId.value ? { Id: Number(activeTaskId.value) } : null
+    const projectRef = task.value.projectId ? { Id: Number(task.value.projectId) } : null
 
-  // Reset Form
-  newComment.value = { text: '', imagePreview: null, link: '' }
-  Notify.create({ type: 'positive', message: 'Comment posted successfully' })
+    if (newComment.value.text || newComment.value.link) {
+      const statementText = [newComment.value.text, newComment.value.link]
+        .filter(Boolean)
+        .join('\n')
+      await api.post('/users/comments/create', {
+        statements: statementText,
+        tasks: taskRef,
+        projects: projectRef,
+        status: true
+      })
+    }
+
+    if (newComment.value.imagePreview) {
+      await api.post('/users/images/create', {
+        imageUrl: newComment.value.imagePreview,
+        tasks: taskRef,
+        projects: projectRef,
+        status: true
+      })
+    }
+
+    task.value.comments.unshift({
+      id: Date.now(),
+      author: localStorage.getItem('username') || 'You',
+      text: newComment.value.text,
+      timestamp: 'Just now',
+      image: newComment.value.imagePreview,
+      link: newComment.value.link
+    })
+
+    newComment.value = { text: '', imagePreview: null, link: '' }
+    Notify.create({ type: 'positive', message: 'Saved successfully' })
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Failed to save comment or attachment'
+    })
+  }
 }
 </script>
 

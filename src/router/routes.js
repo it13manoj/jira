@@ -1,3 +1,5 @@
+import { ALL_USER_ROLES, MANAGEMENT_ROLES } from '../utils/auth'
+
 const routes = [
   {
     path: '/',
@@ -15,16 +17,7 @@ const routes = [
     // Render through your main layout wrapper
     component: () => import('@/layouts/MainLayout.vue'),
     meta: {
-      roles: [
-        'ROLE_ADMIN',
-        'ADMIN',
-        'ROLE_USERS',
-        'ROLE_ENGINEER',
-        'ROLE_DEVELOPER',
-        'ROLE_SEO',
-        'ROLE_HR',
-        'ROLE_TEMALEADS'
-      ]
+      roles: ALL_USER_ROLES
     },
     children: [
       {
@@ -37,10 +30,12 @@ const routes = [
       },
       {
         path: '/projects/create',
+        meta: { roles: MANAGEMENT_ROLES },
         component: () => import('@/pages/AddProjectPage.vue')
       },
       {
         path: '/projects/:id/edit',
+        meta: { roles: MANAGEMENT_ROLES },
         component: () => import('@/pages/AddProjectPage.vue')
       },
       {

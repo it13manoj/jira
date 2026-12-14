@@ -10,6 +10,7 @@
         >
       </div>
       <q-btn
+        v-if="canManageProjects"
         color="primary"
         icon="add"
         label="Create Project"
@@ -197,6 +198,7 @@
 
               <q-card-actions align="between">
                 <q-btn
+                  v-if="canManageProjects"
                   flat
                   dense
                   icon="add"
@@ -217,6 +219,7 @@
                   @click="viewProject(props.row.id)"
                 />
                 <q-btn
+                  v-if="canManageProjects"
                   flat
                   dense
                   icon="edit"
@@ -227,6 +230,7 @@
                   @click="editProject(props.row.id)"
                 />
                 <q-btn
+                  v-if="canManageProjects"
                   flat
                   dense
                   icon="delete"
@@ -360,6 +364,7 @@
             </q-btn>
 
             <q-btn
+              v-if="canManageProjects"
               flat
               dense
               round
@@ -370,6 +375,7 @@
               <q-tooltip>Add Issue</q-tooltip>
             </q-btn>
             <q-btn
+              v-if="canManageProjects"
               flat
               dense
               round
@@ -378,6 +384,7 @@
               @click="editProject(props.row.id)"
             />
             <q-btn
+              v-if="canManageProjects"
               flat
               dense
               round
@@ -386,7 +393,7 @@
               @click="deleteProject(props.row)"
             />
 
-            <q-btn flat round dense icon="more_vert" color="grey-4">
+            <q-btn v-if="canManageProjects" flat round dense icon="more_vert" color="grey-4">
               <q-menu auto-close dark class="bg-slate-800 border-glass">
                 <q-list style="min-width: 140px">
                   <q-item clickable @click="viewProject(props.row.id)">
@@ -426,6 +433,7 @@
                 Tasks Breakdown for {{ props.row.name }}
               </div>
               <q-btn
+                v-if="canManageProjects"
                 size="sm"
                 outline
                 color="primary"
@@ -709,6 +717,9 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import { api } from '@/boot/axios'
+import { hasManagementAccess } from '../utils/auth'
+
+const canManageProjects = computed(() => hasManagementAccess())
 
 const router = useRouter()
 const filter = ref('')

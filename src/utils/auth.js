@@ -48,8 +48,56 @@ export function getUserRole() {
   // 2. Fallback if 'role' is a plain string
   return payload.role || null
 }
+export const INTEGRATION_ROLES = [
+  'ROLE_ADMIN',
+  'ADMIN',
+  'ROLE_HR',
+  'ROLE_WEBMANAGER',
+  'ROLE_SEOMANAGER',
+  'ROLE_SALESMANGER',
+  'ROLE_MANAGER'
+]
+
+export const MANAGEMENT_ROLES = [
+  ...INTEGRATION_ROLES,
+  'ROLE_TEMALEADS',
+  'ROLE_WEBLEADS',
+  'ROLE_SEOLEADS',
+  'ROLE_SALESLEAD',
+  'ROLE_TEAMLEAD',
+  'ROLE_LEAD'
+]
+
+export const ALL_USER_ROLES = [
+  ...MANAGEMENT_ROLES,
+  'ROLE_USERS',
+  'USERS',
+  'ROLE_USER',
+  'ROLE_ENGINEER',
+  'ROLE_DEVELOPER',
+  'ROLE_SEO'
+]
+
 // Helper to check if current user has a specific role
 export function hasRole(requiredRole) {
   const currentRole = getUserRole()
   return currentRole === requiredRole
+}
+
+export function hasAnyRole(roles = []) {
+  const currentRole = getUserRole()
+  return Boolean(currentRole && roles.includes(currentRole))
+}
+
+export function hasIntegrationAccess() {
+  return hasAnyRole(INTEGRATION_ROLES)
+}
+
+export function hasManagementAccess() {
+  return hasAnyRole(MANAGEMENT_ROLES)
+}
+
+export function getCurrentUserId() {
+  const stored = localStorage.getItem('userId') || localStorage.getItem('user_id')
+  return stored ? String(stored) : null
 }

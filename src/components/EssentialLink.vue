@@ -20,6 +20,7 @@
     > -->
     <!-- <q-list class="q-pl-md"> -->
     <q-item
+      v-if="canManageUsers"
       clickable
       v-ripple
       to="/users"
@@ -30,19 +31,6 @@
       /></q-item-section>
       <q-item-section>List Users</q-item-section>
     </q-item>
-    <!-- <q-item
-      clickable
-      v-ripple
-      to="/users/create"
-      active-class="text-primary text-weight-bold"
-    >
-      <q-item-section avatar
-        ><q-icon name="person_add" size="20px"
-      /></q-item-section>
-      <q-item-section>Add User</q-item-section>
-    </q-item> -->
-    <!-- </q-list>
-    </q-expansion-item> -->
 
     <!-- Shared Links -->
     <q-item
@@ -56,6 +44,7 @@
     </q-item>
 
     <q-item
+      v-if="canManageIntegration"
       clickable
       v-ripple
       to="/git-integration"
@@ -92,6 +81,7 @@
     </q-item>
 
     <q-item
+      v-if="canManageUsers"
       clickable
       v-ripple
       to="/configuration"
@@ -106,14 +96,18 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { getUserRole } from '../utils/auth'
+import { ref, computed, onMounted } from 'vue'
+import {
+  getUserRole,
+  hasIntegrationAccess,
+  hasManagementAccess
+} from '../utils/auth'
 
 const userRole = ref('')
+const canManageIntegration = computed(() => hasIntegrationAccess())
+const canManageUsers = computed(() => hasManagementAccess())
 
 onMounted(() => {
   userRole.value = getUserRole()
 })
-
-console.log(userRole.value)
 </script>
