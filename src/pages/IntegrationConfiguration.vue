@@ -294,13 +294,20 @@
 
                   <div class="row items-center justify-between q-gutter-sm">
                     <span class="text-caption text-grey-5">
-                      Verify your Bitbucket token to load your workspaces and
-                      repositories.
+                      {{
+                        savedProviderConfigs.bitbucket?.hasToken
+                          ? 'Token saved for your account. Enter a new token above anytime to update an expired or unavailable token.'
+                          : 'Verify your Bitbucket token to connect and save it to your account.'
+                      }}
                     </span>
                     <q-btn
                       color="primary"
                       icon="vpn_key"
-                      label="Login with Bitbucket Token"
+                      :label="
+                        savedProviderConfigs.bitbucket?.hasToken
+                          ? 'Update & Connect Bitbucket Token'
+                          : 'Login with Bitbucket Token'
+                      "
                       no-caps
                       unelevated
                       :loading="loggingInToken"
@@ -2193,6 +2200,12 @@ const gitSession = ref({
   expiresAt: null
 })
 
+const savedProviderConfigs = ref({
+  github: null,
+  gitlab: null,
+  bitbucket: null
+})
+
 const oauthRedirectUri = computed(() => {
   if (typeof window === 'undefined') return ''
   return `${window.location.origin}/git-integration`
@@ -2341,9 +2354,7 @@ const buildGitAuthPayload = (extra = {}) => ({
   authType: config.value.authType,
   gitToken: config.value.token,
   gitUsername:
-    config.value.provider === 'bitbucket' &&
-    config.value.authType === 'pat' &&
-    config.value.bitbucketTokenType === 'basic'
+    config.value.provider === 'bitbucket'
       ? config.value.username?.trim() || ''
       : undefined,
   bitbucketTokenType:
@@ -2937,6 +2948,204 @@ const rejectPr = async () => {
   }
 }
 
+const syncSavedProviderConfigs = saved => {
+  if (!saved) return
+  const bbToken =
+    saved.bitbucketToken ||
+    (saved.provider === 'bitbucket' ? saved.gitToken || saved.token : '') ||
+    ''
+  if (bbToken) {
+    savedProviderConfigs.value.bitbucket = {
+      hasToken: true,
+      token: bbToken,
+      username:
+        saved.bitbucketUsername ||
+        (saved.provider === 'bitbucket' ? saved.gitUsername : '') ||
+        '',
+      bitbucketTokenType: saved.bitbucketTokenType || 'bearer',
+      hostUrl:
+        saved.bitbucketHostUrl ||
+        (saved.provider === 'bitbucket' ? saved.hostUrl : '') ||
+        'https://bitbucket.org',
+      repoPath:
+        saved.bitbucketRepoPath ||
+        (saved.provider === 'bitbucket' ? saved.repoPath : '') ||
+        '',
+      authType:
+        saved.bitbucketAuthType ||
+        (saved.provider === 'bitbucket' ? saved.authType : '') ||
+        'pat'
+    }
+  }
+
+  const primaryProvider = saved.provider || 'github'
+  const primaryToken = saved.gitToken || saved.token || ''
+  if (primaryToken && primaryProvider !== 'bitbucket') {
+    savedProviderConfigs.value[primaryProvider] = {
+      hasToken: true,
+      token: primaryToken,
+      username: saved.gitUsername || '',
+      bitbucketTokenType: 'bearer',
+      hostUrl:
+        saved.hostUrl ||
+        {
+          github: 'https://github.com',
+          gitlab: 'https://gitlab.com'
+        }[primaryProvider] ||
+        '',
+      repoPath: saved.repoPath || '',
+      authType: saved.authType || 'pat'
+    }
+  }
+}
+
+const persistProviderTokenToDatabase = async (
+  targetProvider = config.value.provider,
+  resolvedUsername = ''
+) => {
+  const token = config.value.token?.trim()
+  if (!canManageIntegration.value || !token) return false
+
+  const payload = {
+    provider: targetProvider,
+    gitToken: token,
+    authType: config.value.authType || 'pat',
+    bitbucketTokenType:
+      targetProvider === 'bitbucket'
+        ? config.value.bitbucketTokenType || 'bearer'
+        : undefined,
+    gitUsername:
+      config.value.username?.trim() || resolvedUsername?.trim() || '',
+    hostUrl:
+      config.value.hostUrl?.trim() ||
+      {
+        github: 'https://github.com',
+        gitlab: 'https://gitlab.com',
+        bitbucket: 'https://bitbucket.org'
+      }[targetProvider] ||
+      '',
+    repoPath: config.value.repository?.trim() || ''
+  }
+
+  const { data } = await api.post('/users/git/save-token', payload)
+  if (data?.config) {
+    syncSavedProviderConfigs(data.config)
+  } else if (targetProvider === 'bitbucket') {
+    savedProviderConfigs.value.bitbucket = {
+      hasToken: true,
+      token,
+      username: payload.gitUsername,
+      bitbucketTokenType: payload.bitbucketTokenType || 'bearer',
+      hostUrl: payload.hostUrl,
+      repoPath: payload.repoPath,
+      authType: payload.authType
+    }
+  }
+  return !!data?.success
+}
+
+const restoreSavedProviderFromDb = async targetProvider => {
+  const dbSaved = savedProviderConfigs.value[targetProvider]
+  if (!dbSaved?.token) return false
+
+  config.value.provider = targetProvider
+  config.value.token = dbSaved.token
+  config.value.username = dbSaved.username || ''
+  config.value.bitbucketTokenType = dbSaved.bitbucketTokenType || 'bearer'
+  config.value.authType = dbSaved.authType || 'pat'
+  config.value.hostUrl =
+    dbSaved.hostUrl ||
+    {
+      github: 'https://github.com',
+      gitlab: 'https://gitlab.com',
+      bitbucket: 'https://bitbucket.org'
+    }[targetProvider] ||
+    config.value.hostUrl
+  if (dbSaved.repoPath) {
+    config.value.repository = dbSaved.repoPath
+  }
+
+  if (targetProvider === 'bitbucket') {
+    let profile = null
+    try {
+      profile = await fetchBitbucketProfileAndWorkspaces()
+    } catch (apiError) {
+      if (
+        isBitbucketCloud.value &&
+        (apiError.message?.includes('401') ||
+          apiError.message?.includes('403'))
+      ) {
+        isconnected.value = false
+        Notify.create({
+          type: 'warning',
+          message:
+            'Saved Bitbucket token is expired or invalid. Enter a new token and click "Update & Connect Bitbucket Token".',
+          position: 'top'
+        })
+        return false
+      }
+    }
+
+    try {
+      await loadRepositories(false, {
+        throwOnError: !profile,
+        silentError: true
+      })
+    } catch (repoError) {
+      const msg =
+        repoError.response?.data?.error ||
+        repoError.response?.data?.message ||
+        repoError.message ||
+        ''
+      if (msg.includes('401') || msg.includes('403')) {
+        isconnected.value = false
+        Notify.create({
+          type: 'warning',
+          message:
+            'Saved Bitbucket token is expired or invalid. Enter a new token and click "Update & Connect Bitbucket Token".',
+          position: 'top'
+        })
+        return false
+      }
+    }
+
+    gitSession.value = {
+      connected: true,
+      provider: 'bitbucket',
+      authMethod:
+        config.value.authType === 'oauth'
+          ? 'OAuth 2.0'
+          : config.value.bitbucketTokenType === 'basic'
+            ? 'App Password / API Token'
+            : 'Personal Access Token',
+      username: profile?.username || config.value.username || '',
+      displayName:
+        profile?.displayName || config.value.username || 'Bitbucket Account',
+      avatarUrl: profile?.avatarUrl || '',
+      accountId: profile?.accountId || '',
+      workspaces: profile?.workspaces || [],
+      scopes: '',
+      expiresAt: null
+    }
+    if (!newRepository.value.namespace && gitSession.value.workspaces.length) {
+      newRepository.value.namespace = gitSession.value.workspaces[0]
+    }
+    isconnected.value = true
+    persistGitSession()
+    if (config.value.repository?.trim()) {
+      await fetchPullRequests()
+    }
+    return true
+  }
+
+  isconnected.value = true
+  await loadRepositories(false, { silentError: true })
+  if (config.value.repository?.trim()) {
+    await fetchPullRequests()
+  }
+  return true
+}
+
 // ─── Bitbucket Token Login & Logout ────────────────────────────────────────
 const loginWithBitbucketToken = async () => {
   if (!config.value.token?.trim()) {
@@ -2962,6 +3171,7 @@ const loginWithBitbucketToken = async () => {
 
   try {
     loggingInToken.value = true
+    const isUpdatingExisting = !!savedProviderConfigs.value.bitbucket?.hasToken
     let profile = null
 
     try {
@@ -3005,13 +3215,27 @@ const loginWithBitbucketToken = async () => {
     isconnected.value = true
     persistGitSession()
 
+    let savedToDb = false
+    try {
+      savedToDb = await persistProviderTokenToDatabase(
+        'bitbucket',
+        profile?.username || config.value.username
+      )
+    } catch (saveError) {
+      console.warn('Could not persist Bitbucket token to DB:', saveError)
+    }
+
     if (config.value.repository?.trim()) {
       await fetchPullRequests()
     }
 
     Notify.create({
-      type: 'positive',
-      message: `Signed in to Bitbucket as ${gitSession.value.displayName}.`,
+      type: savedToDb ? 'positive' : 'warning',
+      message: savedToDb
+        ? isUpdatingExisting
+          ? `Bitbucket token updated and connected as ${gitSession.value.displayName}.`
+          : `Connected to Bitbucket as ${gitSession.value.displayName} and saved token to your account.`
+        : `Signed in to Bitbucket as ${gitSession.value.displayName}, but could not save token to your account.`,
       position: 'top'
     })
   } catch (error) {
@@ -3074,12 +3298,24 @@ const loadSavedConfig = async () => {
           : null
 
     if (saved) {
+      syncSavedProviderConfigs(saved)
+
+      const activeProvider = saved.provider || config.value.provider || 'github'
+      config.value.provider = activeProvider
+
+      if (activeProvider === 'bitbucket' && savedProviderConfigs.value.bitbucket) {
+        if (saved.geminiApiKey) config.value.geminiApiKey = saved.geminiApiKey
+        if (saved.defaultBranch) config.value.defaultBranch = saved.defaultBranch
+        newBranch.value.sourceBranch = saved.defaultBranch || 'main'
+        await restoreSavedProviderFromDb('bitbucket')
+        return
+      }
+
       if (saved.gitToken || saved.token) {
         config.value.token = saved.gitToken || saved.token
       }
       if (saved.geminiApiKey) config.value.geminiApiKey = saved.geminiApiKey
       if (saved.repoPath) config.value.repository = saved.repoPath
-      if (saved.provider) config.value.provider = saved.provider
       if (saved.authType) config.value.authType = saved.authType
       if (saved.gitUsername) config.value.username = saved.gitUsername
       if (saved.bitbucketTokenType) {
@@ -3168,6 +3404,29 @@ const saveConfiguration = async () => {
 
     if (response.data?.success) {
       isconnected.value = true
+      syncSavedProviderConfigs({
+        provider: config.value.provider,
+        authType: config.value.authType,
+        bitbucketTokenType: config.value.bitbucketTokenType,
+        gitUsername: config.value.username?.trim() || '',
+        hostUrl: config.value.hostUrl,
+        repoPath: config.value.repository?.trim() || '',
+        gitToken: config.value.token,
+        bitbucketToken:
+          config.value.provider === 'bitbucket' ? config.value.token : '',
+        bitbucketUsername:
+          config.value.provider === 'bitbucket'
+            ? config.value.username?.trim() || ''
+            : '',
+        bitbucketHostUrl:
+          config.value.provider === 'bitbucket' ? config.value.hostUrl : '',
+        bitbucketRepoPath:
+          config.value.provider === 'bitbucket'
+            ? config.value.repository?.trim() || ''
+            : '',
+        bitbucketAuthType:
+          config.value.provider === 'bitbucket' ? config.value.authType : ''
+      })
       persistGitSession()
       Notify.create({
         type: 'positive',
@@ -3263,7 +3522,7 @@ const testConnection = async () => {
   }
 }
 
-const onProviderChange = provider => {
+const onProviderChange = async provider => {
   config.value.repository = ''
   config.value.token = ''
   config.value.username = ''
@@ -3291,8 +3550,11 @@ const onProviderChange = provider => {
   repositoryOptions.value = []
   filteredRepositories.value = []
   repositoryItems.value = []
-  restoreGitSession(provider)
-  if (config.value.token) loadRepositories()
+  const restoredFromDb = await restoreSavedProviderFromDb(provider)
+  if (!restoredFromDb && !config.value.token) {
+    restoreGitSession(provider)
+    if (config.value.token) loadRepositories()
+  }
 }
 
 const filterRepositories = (searchText, update) => {
@@ -4537,6 +4799,16 @@ const completeGitOAuthSession = async ({
 
   isconnected.value = true
   persistGitSession()
+  if (activeProvider === 'bitbucket' && canManageIntegration.value) {
+    try {
+      await persistProviderTokenToDatabase(
+        'bitbucket',
+        gitSession.value.username
+      )
+    } catch (saveError) {
+      console.warn('Could not persist Bitbucket OAuth token to DB:', saveError)
+    }
+  }
   await loadRepositories()
   if (config.value.repository?.trim()) {
     await fetchPullRequests()
