@@ -3047,9 +3047,20 @@ const syncSavedProviderConfigs = saved => {
     }
   }
 
-  const primaryProvider = saved.provider || 'github'
   const primaryToken = saved.gitToken || saved.token || ''
-  if (primaryToken && primaryProvider !== 'bitbucket') {
+  const primaryLooksLikeGitHub =
+    primaryToken &&
+    (!bbToken || primaryToken !== bbToken || !!saved.repoPath)
+  const primaryProvider =
+    saved.provider && saved.provider !== 'bitbucket'
+      ? saved.provider
+      : primaryLooksLikeGitHub
+        ? saved.hostUrl?.toLowerCase().includes('gitlab')
+          ? 'gitlab'
+          : 'github'
+        : ''
+
+  if (primaryToken && primaryProvider) {
     savedProviderConfigs.value[primaryProvider] = {
       hasToken: true,
       token: primaryToken,
@@ -3219,6 +3230,32 @@ const restoreSavedProviderFromDb = async targetProvider => {
   }
 
   isconnected.value = true
+  try {
+    const profile = await fetchGitProviderProfile(
+      targetProvider,
+      config.value.token,
+      config.value.hostUrl
+    )
+    if (profile) {
+      gitSession.value = {
+        connected: true,
+        provider: targetProvider,
+        authMethod:
+          config.value.authType === 'oauth' ? 'OAuth 2.0' : 'Personal Access Token',
+        username: profile.username || config.value.username || '',
+        displayName:
+          profile.displayName || `${providerName.value} Account`,
+        avatarUrl: profile.avatarUrl || '',
+        accountId: profile.accountId || '',
+        workspaces: profile.workspaces || [],
+        scopes: '',
+        expiresAt: null
+      }
+      persistGitSession()
+    }
+  } catch {
+    // Keep saved config usable even if profile lookup is skipped
+  }
   await loadRepositories(false, { silentError: true })
   if (config.value.repository?.trim()) {
     await fetchPullRequests()
@@ -3394,72 +3431,43 @@ const loadSavedConfig = async () => {
     if (saved) {
       syncSavedProviderConfigs(saved)
 
-      const activeProvider = saved.provider || config.value.provider || 'github'
-      config.value.provider = activeProvider
-
-      if (activeProvider === 'bitbucket' && savedProviderConfigs.value.bitbucket) {
-        if (saved.geminiApiKey) config.value.geminiApiKey = saved.geminiApiKey
-        if (saved.defaultBranch) config.value.defaultBranch = saved.defaultBranch
-        newBranch.value.sourceBranch = saved.defaultBranch || 'main'
-        await restoreSavedProviderFromDb('bitbucket')
-        return
-      }
-
-      if (saved.gitToken || saved.token) {
-        config.value.token = saved.gitToken || saved.token
-      }
       if (saved.geminiApiKey) config.value.geminiApiKey = saved.geminiApiKey
-      if (saved.repoPath) config.value.repository = saved.repoPath
-      if (saved.authType) config.value.authType = saved.authType
-      if (saved.gitUsername) config.value.username = saved.gitUsername
-      if (saved.bitbucketTokenType) {
-        config.value.bitbucketTokenType = saved.bitbucketTokenType
-      }
-      config.value.hostUrl =
-        saved.hostUrl ||
-        {
-          github: 'https://github.com',
-          gitlab: 'https://gitlab.com',
-          bitbucket: 'https://bitbucket.org'
-        }[config.value.provider] ||
-        config.value.hostUrl
       if (saved.defaultBranch) config.value.defaultBranch = saved.defaultBranch
       newBranch.value.sourceBranch = saved.defaultBranch || 'main'
 
-      if (config.value.token && saved.repoPath) {
-        isconnected.value = true
-        try {
-          const profile = await fetchGitProviderProfile(
-            config.value.provider,
-            config.value.token,
-            config.value.hostUrl
-          )
-          if (profile) {
-            gitSession.value = {
-              connected: true,
-              provider: config.value.provider,
-              authMethod:
-                config.value.authType === 'oauth'
-                  ? 'OAuth 2.0'
-                  : config.value.provider === 'bitbucket' &&
-                      config.value.bitbucketTokenType === 'basic'
-                    ? 'App Password / API Token'
-                    : 'Personal Access Token',
-              username: profile.username || config.value.username || '',
-              displayName:
-                profile.displayName || `${providerName.value} Account`,
-              avatarUrl: profile.avatarUrl || '',
-              accountId: profile.accountId || '',
-              workspaces: profile.workspaces || [],
-              scopes: '',
-              expiresAt: null
-            }
-          }
-        } catch {
-          // Keep saved config usable even if direct profile lookup is skipped
+      const currentTab = config.value.provider || 'github'
+      const preferredProvider =
+        savedProviderConfigs.value[currentTab]?.token
+          ? currentTab
+          : saved.provider && savedProviderConfigs.value[saved.provider]?.token
+            ? saved.provider
+            : savedProviderConfigs.value.github?.token
+              ? 'github'
+              : savedProviderConfigs.value.gitlab?.token
+                ? 'gitlab'
+                : savedProviderConfigs.value.bitbucket?.token
+                  ? 'bitbucket'
+                  : currentTab
+
+      const restored = await restoreSavedProviderFromDb(preferredProvider)
+      if (!restored) {
+        if (saved.gitToken || saved.token) {
+          config.value.token = saved.gitToken || saved.token
         }
-        await loadRepositories()
-        await fetchPullRequests()
+        if (saved.repoPath) config.value.repository = saved.repoPath
+        if (saved.authType) config.value.authType = saved.authType
+        if (saved.gitUsername) config.value.username = saved.gitUsername
+        if (saved.bitbucketTokenType) {
+          config.value.bitbucketTokenType = saved.bitbucketTokenType
+        }
+        config.value.hostUrl =
+          saved.hostUrl ||
+          {
+            github: 'https://github.com',
+            gitlab: 'https://gitlab.com',
+            bitbucket: 'https://bitbucket.org'
+          }[config.value.provider] ||
+          config.value.hostUrl
       }
     }
   } catch (err) {
