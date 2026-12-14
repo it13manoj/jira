@@ -3039,10 +3039,7 @@ const syncSavedProviderConfigs = saved => {
         saved.bitbucketHostUrl ||
         (saved.provider === 'bitbucket' ? saved.hostUrl : '') ||
         'https://bitbucket.org',
-      repoPath:
-        saved.bitbucketRepoPath ||
-        (saved.provider === 'bitbucket' ? saved.repoPath : '') ||
-        '',
+      repoPath: saved.bitbucketRepoPath || '',
       authType:
         saved.bitbucketAuthType ||
         (saved.provider === 'bitbucket' ? saved.authType : '') ||
@@ -3133,9 +3130,7 @@ const restoreSavedProviderFromDb = async targetProvider => {
       bitbucket: 'https://bitbucket.org'
     }[targetProvider] ||
     config.value.hostUrl
-  if (dbSaved.repoPath) {
-    config.value.repository = dbSaved.repoPath
-  }
+  config.value.repository = dbSaved.repoPath || ''
 
   if (targetProvider === 'bitbucket') {
     let profile = null
@@ -3204,6 +3199,19 @@ const restoreSavedProviderFromDb = async targetProvider => {
     }
     isconnected.value = true
     persistGitSession()
+    if (
+      repositoryOptions.value.length > 0 &&
+      config.value.repository?.trim() &&
+      !repositoryOptions.value.includes(config.value.repository.trim())
+    ) {
+      config.value.repository = ''
+    }
+    if (
+      !config.value.repository?.trim() &&
+      repositoryOptions.value.length === 1
+    ) {
+      config.value.repository = repositoryOptions.value[0]
+    }
     if (config.value.repository?.trim()) {
       await fetchPullRequests()
     }
@@ -3286,6 +3294,20 @@ const loginWithBitbucketToken = async () => {
     }
     isconnected.value = true
     persistGitSession()
+
+    if (
+      repositoryOptions.value.length > 0 &&
+      config.value.repository?.trim() &&
+      !repositoryOptions.value.includes(config.value.repository.trim())
+    ) {
+      config.value.repository = ''
+    }
+    if (
+      !config.value.repository?.trim() &&
+      repositoryOptions.value.length === 1
+    ) {
+      config.value.repository = repositoryOptions.value[0]
+    }
 
     let savedToDb = false
     try {
