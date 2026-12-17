@@ -421,6 +421,17 @@ const loadOAuthSettings = () => {
   }
 }
 
+const fetchServerOAuthClients = async () => {
+  try {
+    const { data } = await api.get('/auth/oauth/clients')
+    if (data?.google && !oauthClientIds.google?.trim()) {
+      oauthClientIds.google = data.google
+    }
+  } catch {
+    // Keep backend authorize fallback if /auth/oauth/clients is unavailable
+  }
+}
+
 const saveOAuthSettings = (closeDialog = false) => {
   try {
     localStorage.setItem(
@@ -562,6 +573,9 @@ const buildSocialAuthorizeUrl = (provider, clientId, state, nonce) => {
 const startSocialOAuth = async provider => {
   try {
     oauthLoadingProvider.value = provider
+    if (provider === 'google' && !oauthClientIds.google?.trim()) {
+      await fetchServerOAuthClients()
+    }
     saveOAuthSettings(false)
     const configuredClientId = oauthClientIds[provider]?.trim()
 
@@ -706,10 +720,16 @@ const handleOAuthCallback = async () => {
     return
   }
 
+  const isGoogleCallback =
+    idToken ||
+    queryParams.get('scope')?.includes('googleapis.com') ||
+    queryParams.get('authuser') !== null ||
+    queryParams.get('hd') !== null
+
   const provider =
     queryParams.get('provider') ||
     pending?.provider ||
-    (idToken ? 'google' : 'github')
+    (isGoogleCallback ? 'google' : 'github')
 
   try {
     loading.value = true
@@ -849,6 +869,7 @@ const handleRegister = async () => {
 
 onMounted(() => {
   loadOAuthSettings()
+  fetchServerOAuthClients()
   handleOAuthCallback()
 })
 </script>
