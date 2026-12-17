@@ -645,6 +645,9 @@
                   </div>
 
                   <div v-else class="q-gutter-y-xs">
+                    <div class="text-caption text-slate-muted q-mb-xs">
+                      Selecting a new role replaces the user's previous role.
+                    </div>
                     <q-list
                       separator
                       class="border-card rounded-borders bg-card"
@@ -657,8 +660,8 @@
                         class="q-pa-xs q-pa-sm-sm"
                       >
                         <q-item-section side top>
-                          <q-checkbox
-                            v-model="managedRolesList"
+                          <q-radio
+                            v-model="selectedManagedRole"
                             :val="role.name"
                             dark
                             color="blue-6"
@@ -693,6 +696,7 @@
                         icon="save"
                         label="Save Changes"
                         unelevated
+                        :loading="savingUserRole"
                         class="full-width col-sm-auto"
                         @click="saveManagedUserRoles"
                       />
@@ -726,7 +730,17 @@ const activeTab = ref('role-list')
 const roleSearch = ref('')
 const userSearch = ref('')
 const isLoading = ref(false)
+const savingUserRole = ref(false)
 const errorMessage = ref('')
+
+const formatRoleDisplayName = rawRoleName => {
+  if (!rawRoleName) return 'Users'
+  return String(rawRoleName)
+    .replace(/^ROLE_/i, '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\w/, c => c.toUpperCase())
+}
 
 const availablePermissions = [
   'User: Read',
@@ -744,13 +758,11 @@ const fetchRoles = async () => {
   errorMessage.value = ''
 
   try {
-    const response = await api.get('/admin/role')
+    const endpoint = userRole.value === 'ROLE_ADMIN' ? '/admin/role' : '/roles'
+    const response = await api.get(endpoint)
     roles.value = response.data.map(item => {
       // Formats "ROLE_ADMIN" or "ROLE_SALESMANGER" into "Admin" or "Salesmanger"
-      const formattedName = item.roleName
-        .replace('ROLE_', '')
-        .toLowerCase()
-        .replace(/^\w/, c => c.toUpperCase())
+      const formattedName = formatRoleDisplayName(item.roleName)
 
       const isAdmin = item.roleName === 'ROLE_ADMIN'
 
@@ -785,9 +797,7 @@ const fetchUsers = async () => {
         user.firstName || user.lastName
           ? `${user.firstName || ''} ${user.lastName || ''}`.trim()
           : user.username
-      const formattedRole = user.role?.roleName
-        ? user.role.roleName.replace('ROLE_', '')
-        : 'USERS'
+      const formattedRole = formatRoleDisplayName(user.role?.roleName)
 
       const mappedUser = {
         id: user.id ?? user.Id,
@@ -805,9 +815,7 @@ const fetchUsers = async () => {
           item.firstName || item.lastName
             ? `${item.firstName || ''} ${item.lastName || ''}`.trim()
             : item.username
-        const formattedRole = item.role?.roleName
-          ? item.role.roleName.replace('ROLE_', '')
-          : 'USERS'
+        const formattedRole = formatRoleDisplayName(item.role?.roleName)
 
         return {
           id: item.id ?? item.Id,
@@ -827,7 +835,8 @@ const fetchUsers = async () => {
 }
 // Executes automatically when the component mounts
 onMounted(() => {
-  if (userRole.value == 'ROLE_ADMIN') {
+  userRole.value = getUserRole()
+  if (userRole.value && userRole.value !== 'ROLE_USERS') {
     fetchRoles()
   }
   fetchUsers()
@@ -896,6 +905,7 @@ const userForm = ref({
 // Role Management State
 const selectedUserForRole = ref(null)
 const managedRolesList = ref([])
+const selectedManagedRole = ref('')
 
 // Computeds
 const roleNames = computed(() => roles.value.map(r => r.name))
@@ -949,9 +959,17 @@ const selectedUserObj = computed(() => {
   )
 })
 
-// Keep role checklist synced with current user
+// Keep role selection synced with current user
 watch(selectedUserObj, newVal => {
-  managedRolesList.value = newVal ? [...newVal.roles] : []
+  const currentRole = newVal?.roles?.[0]
+    ? formatRoleDisplayName(newVal.roles[0])
+    : ''
+  selectedManagedRole.value = currentRole
+  managedRolesList.value = currentRole ? [currentRole] : []
+})
+
+watch(selectedManagedRole, newRole => {
+  managedRolesList.value = newRole ? [newRole] : []
 })
 
 // Handlers & Actions
@@ -1115,9 +1133,11 @@ const quickManageUser = user => {
   activeTab.value = 'manage-roles'
 }
 
-const saveManagedUserRoles = () => {
+const saveManagedUserRoles = async () => {
   if (!selectedUserObj.value) return
-  if (managedRolesList.value.length === 0) {
+  const chosenRoleName =
+    selectedManagedRole.value || managedRolesList.value[0] || ''
+  if (!chosenRoleName) {
     Notify.create({
       type: 'warning',
       message: 'User requires at least one role'
@@ -1125,11 +1145,50 @@ const saveManagedUserRoles = () => {
     return
   }
 
-  selectedUserObj.value.roles = [...managedRolesList.value]
-  Notify.create({
-    type: 'positive',
-    message: `Updated roles for ${selectedUserObj.value.name}`
-  })
+  const matchedRole = roles.value.find(
+    r => r.name?.toLowerCase() === chosenRoleName.toLowerCase()
+  )
+  const payload = {
+    roleId: matchedRole?.id || undefined,
+    roleName:
+      matchedRole?.roleName ||
+      `ROLE_${chosenRoleName.toUpperCase().replace(/\s+/g, '')}`
+  }
+
+  try {
+    savingUserRole.value = true
+    const endpoint =
+      userRole.value === 'ROLE_ADMIN'
+        ? `/admin/users/${selectedUserObj.value.id}/role`
+        : `/users/${selectedUserObj.value.id}/role`
+    const response = await api.put(endpoint, payload)
+    const updatedUser = response.data
+    const updatedRoleLabel = formatRoleDisplayName(
+      updatedUser?.role?.roleName || payload.roleName
+    )
+
+    selectedUserObj.value.roles = [updatedRoleLabel]
+    selectedManagedRole.value = updatedRoleLabel
+    managedRolesList.value = [updatedRoleLabel]
+
+    Notify.create({
+      type: 'positive',
+      message: `Updated role for ${selectedUserObj.value.name} to ${updatedRoleLabel}`
+    })
+  } catch (error) {
+    console.error('Error updating user role:', error)
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        (typeof error.response?.data === 'string'
+          ? error.response.data
+          : null) ||
+        'Failed to update user role'
+    })
+  } finally {
+    savingUserRole.value = false
+  }
 }
 </script>
 
