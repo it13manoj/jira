@@ -44,8 +44,26 @@
         @submit.prevent="handleJiraSync"
         class="q-gutter-y-md"
       >
-        <div class="text-body2 text-grey-3">
-          Enter a Jira Project ID or Key to import its project metadata, workflow stages, lead, and issues directly into your project list.
+        <div class="row items-center justify-between q-pa-sm rounded-borders bg-slate-900 border-glass">
+          <div class="text-caption">
+            <div v-if="hasSavedJiraToken && jiraConfigForm.jiraSiteUrl" class="text-positive">
+              <q-icon name="check_circle" size="14px" class="q-mr-xs" />
+              Connected: <strong>{{ jiraConfigForm.jiraSiteUrl }}</strong> ({{ jiraConfigForm.jiraEmail }})
+            </div>
+            <div v-else class="text-warning">
+              <q-icon name="warning" size="14px" class="q-mr-xs" />
+              Jira URL, Email &amp; API Token are not configured yet for your Manager login.
+            </div>
+          </div>
+          <q-btn
+            flat
+            dense
+            no-caps
+            color="info"
+            icon="settings"
+            :label="hasSavedJiraToken ? 'Edit Jira Details' : 'Add Jira Details'"
+            @click="openJiraConfigModal"
+          />
         </div>
 
         <div class="row q-col-gutter-md">
@@ -58,7 +76,7 @@
               dark
               outlined
               dense
-              placeholder="e.g. 10001 or SCRUM"
+              placeholder="e.g. 10001 or KAN"
               :rules="[val => !!val?.trim() || 'Jira Project ID or Key is required']"
               class="custom-field"
             />
@@ -66,7 +84,7 @@
 
           <div class="col-12 col-md-6">
             <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
-              Assign Team Lead (Optional)
+              Assign Team Lead <span class="text-negative">*</span>
             </div>
             <q-select
               v-model="jiraSyncForm.leadUserId"
@@ -74,73 +92,12 @@
               dark
               outlined
               dense
-              clearable
               emit-value
               map-options
-              placeholder="Auto-match Jira lead"
+              :rules="[val => !!val || 'Team Lead assignment is required']"
               class="custom-field"
             />
           </div>
-        </div>
-
-        <div class="row q-col-gutter-md">
-          <div class="col-12 col-md-6">
-            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
-              Jira Site URL <span class="text-negative">*</span>
-            </div>
-            <q-input
-              v-model="jiraSyncForm.jiraSiteUrl"
-              dark
-              outlined
-              dense
-              placeholder="https://your-company.atlassian.net"
-              :rules="[val => !!val?.trim() || 'Jira Site URL is required']"
-              class="custom-field"
-            />
-          </div>
-
-          <div class="col-12 col-md-6">
-            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
-              Atlassian Email
-            </div>
-            <q-input
-              v-model="jiraSyncForm.jiraEmail"
-              dark
-              outlined
-              dense
-              type="email"
-              placeholder="manager@company.com"
-              class="custom-field"
-            />
-          </div>
-        </div>
-
-        <div>
-          <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
-            Jira API Token
-            <span v-if="hasSavedJiraToken" class="text-positive q-ml-xs">
-              (Saved token available — leave blank to reuse)
-            </span>
-          </div>
-          <q-input
-            v-model="jiraSyncForm.jiraApiToken"
-            dark
-            outlined
-            dense
-            type="password"
-            :placeholder="
-              hasSavedJiraToken
-                ? 'Leave blank to use your saved Jira API token'
-                : 'Paste Atlassian API token'
-            "
-            :rules="[
-              val =>
-                hasSavedJiraToken ||
-                !!val?.trim() ||
-                'Jira API Token is required'
-            ]"
-            class="custom-field"
-          />
         </div>
 
         <div class="row justify-end q-gutter-x-sm q-mt-lg">
@@ -412,6 +369,75 @@
         </div>
       </q-form>
     </q-card>
+
+    <!-- Manager Jira Credentials Modal (URL, Email, API Token) -->
+    <q-dialog v-model="showJiraConfigModal" persistent>
+      <q-card class="bg-slate-800 text-white border-glass rounded-card" style="width: 500px; max-width: 92vw">
+        <q-card-section class="row items-center justify-between">
+          <div class="text-h6 text-weight-bold">Jira Connection Details</div>
+          <q-btn flat round dense icon="close" v-close-popup color="grey-4" />
+        </q-card-section>
+        <q-card-section class="q-gutter-y-md">
+          <div>
+            <div class="text-caption text-grey-3 q-mb-xs">1. Jira Site URL *</div>
+            <q-input
+              v-model="jiraConfigForm.jiraSiteUrl"
+              dark
+              outlined
+              dense
+              placeholder="https://your-company.atlassian.net"
+              class="custom-field"
+            />
+          </div>
+          <div>
+            <div class="text-caption text-grey-3 q-mb-xs">2. Atlassian Email *</div>
+            <q-input
+              v-model="jiraConfigForm.jiraEmail"
+              dark
+              outlined
+              dense
+              type="email"
+              placeholder="manager@company.com"
+              class="custom-field"
+            />
+          </div>
+          <div>
+            <div class="text-caption text-grey-3 q-mb-xs">
+              3. Jira API Token
+              <span v-if="hasSavedJiraToken" class="text-positive q-ml-xs">(Saved — leave blank to keep)</span>
+            </div>
+            <q-input
+              v-model="jiraConfigForm.jiraApiToken"
+              dark
+              outlined
+              dense
+              :type="showJiraToken ? 'text' : 'password'"
+              :placeholder="hasSavedJiraToken ? 'Leave blank to keep existing token' : 'Paste Atlassian API token'"
+              class="custom-field"
+            >
+              <template #append>
+                <q-icon
+                  :name="showJiraToken ? 'visibility_off' : 'visibility'"
+                  class="cursor-pointer text-grey-4"
+                  @click="showJiraToken = !showJiraToken"
+                />
+              </template>
+            </q-input>
+          </div>
+        </q-card-section>
+        <q-card-actions align="right" class="q-pa-md">
+          <q-btn flat label="Cancel" v-close-popup color="grey-4" no-caps />
+          <q-btn
+            label="Save Jira Details"
+            color="primary"
+            unelevated
+            no-caps
+            :loading="savingJiraConfig"
+            @click="saveJiraConfig"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -428,12 +454,18 @@ const syncingJira = ref(false)
 const isEditing = computed(() => Boolean(route.params.id))
 const creationMode = ref(route.query.mode === 'jira' ? 'jira' : 'manual')
 const hasSavedJiraToken = ref(false)
+const showJiraConfigModal = ref(false)
+const showJiraToken = ref(false)
+const savingJiraConfig = ref(false)
+
+const jiraConfigForm = reactive({
+  jiraSiteUrl: '',
+  jiraEmail: '',
+  jiraApiToken: ''
+})
 
 const jiraSyncForm = reactive({
   jiraProjectId: '',
-  jiraSiteUrl: '',
-  jiraEmail: '',
-  jiraApiToken: '',
   leadUserId: null
 })
 
@@ -646,24 +678,66 @@ const loadProject = async () => {
 const fetchSavedJiraConfig = async () => {
   try {
     const { data } = await api.get('/users/projects/jira-config')
-    if (data?.jiraSiteUrl) jiraSyncForm.jiraSiteUrl = data.jiraSiteUrl
-    if (data?.jiraEmail) jiraSyncForm.jiraEmail = data.jiraEmail
+    if (data?.jiraSiteUrl) jiraConfigForm.jiraSiteUrl = data.jiraSiteUrl
+    if (data?.jiraEmail) jiraConfigForm.jiraEmail = data.jiraEmail
     hasSavedJiraToken.value = Boolean(data?.hasApiToken)
   } catch {
     // Ignore when not configured yet
   }
 }
 
+const openJiraConfigModal = () => {
+  jiraConfigForm.jiraApiToken = ''
+  showJiraConfigModal.value = true
+}
+
+const saveJiraConfig = async () => {
+  if (!jiraConfigForm.jiraSiteUrl?.trim() || !jiraConfigForm.jiraEmail?.trim()) {
+    Notify.create({ type: 'warning', message: 'Jira Site URL and Atlassian Email are required' })
+    return
+  }
+  if (!hasSavedJiraToken.value && !jiraConfigForm.jiraApiToken?.trim()) {
+    Notify.create({ type: 'warning', message: 'Jira API Token is required' })
+    return
+  }
+  savingJiraConfig.value = true
+  try {
+    const { data } = await api.put('/users/projects/jira-config', {
+      jiraSiteUrl: jiraConfigForm.jiraSiteUrl.trim(),
+      jiraEmail: jiraConfigForm.jiraEmail.trim(),
+      jiraApiToken: jiraConfigForm.jiraApiToken.trim() || undefined
+    })
+    jiraConfigForm.jiraSiteUrl = data?.jiraSiteUrl || jiraConfigForm.jiraSiteUrl.trim()
+    jiraConfigForm.jiraEmail = data?.jiraEmail || jiraConfigForm.jiraEmail.trim()
+    jiraConfigForm.jiraApiToken = ''
+    hasSavedJiraToken.value = true
+    showJiraConfigModal.value = false
+    Notify.create({ type: 'positive', message: data?.message || 'Jira connection details saved' })
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message: error.response?.data?.message || 'Failed to save Jira connection details'
+    })
+  } finally {
+    savingJiraConfig.value = false
+  }
+}
+
 const handleJiraSync = async () => {
+  if (!hasSavedJiraToken.value || !jiraConfigForm.jiraSiteUrl?.trim()) {
+    Notify.create({
+      type: 'warning',
+      message: 'Please save your Jira URL, Email, and API Token first'
+    })
+    openJiraConfigModal()
+    return
+  }
   if (syncingJira.value) return
   syncingJira.value = true
   try {
     const { data } = await api.post('/users/projects/sync-jira', {
       jiraProjectId: jiraSyncForm.jiraProjectId.trim(),
-      jiraSiteUrl: jiraSyncForm.jiraSiteUrl.trim(),
-      jiraEmail: jiraSyncForm.jiraEmail.trim(),
-      jiraApiToken: jiraSyncForm.jiraApiToken.trim() || undefined,
-      leadUserId: jiraSyncForm.leadUserId || undefined
+      leadUserId: jiraSyncForm.leadUserId
     })
 
     Notify.create({
