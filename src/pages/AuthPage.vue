@@ -1,127 +1,54 @@
 <template>
-  <div class="auth-wrapper full-width">
-    <!-- Segmented Tab Switcher -->
-    <q-tabs
-      v-model="tab"
-      dense
-      no-caps
-      class="auth-tabs text-grey-4 rounded-borders bg-slate-800 q-pa-xs q-mb-lg"
-      active-color="white"
-      active-bg-color="primary"
-      indicator-color="transparent"
-      align="justify"
+  <div class="auth-wrapper full-width text-white">
+    <div class="text-h5 text-weight-bold text-white q-mb-xs"
+      >Welcome back</div
     >
-      <q-tab name="login" label="Sign In" class="tab-pill" />
-      <q-tab name="register" label="Create Account" class="tab-pill" />
-    </q-tabs>
+    <div class="text-caption text-grey-4 q-mb-lg">
+      Sign in or create an account seamlessly using Google or GitHub.
+    </div>
 
-    <q-tab-panels v-model="tab" animated class="bg-transparent text-white">
-      <!-- LOGIN PANEL -->
-      <q-tab-panel name="login" class="q-pa-none">
-        <div class="text-h5 text-weight-bold text-white q-mb-xs"
-          >Welcome back</div
-        >
-        <div class="text-caption text-grey-4 q-mb-lg">
-          Sign in using your Google or GitHub workspace account.
-        </div>
+    <div class="q-gutter-y-md">
+      <q-btn
+        outline
+        dark
+        no-caps
+        class="full-width btn-social q-py-sm"
+        icon="g_mobiledata"
+        label="Continue with Google"
+        :loading="oauthLoadingProvider === 'google'"
+        :disable="loading || !!oauthLoadingProvider"
+        @click="startSocialOAuth('google')"
+      />
 
-        <div class="q-gutter-y-md">
-          <q-btn
-            outline
-            dark
-            no-caps
-            class="full-width btn-social q-py-sm"
-            icon="g_mobiledata"
-            label="Continue with Google"
-            :loading="oauthLoadingProvider === 'google'"
-            :disable="loading || !!oauthLoadingProvider"
-            @click="startSocialOAuth('google')"
-          />
+      <q-btn
+        outline
+        dark
+        no-caps
+        class="full-width btn-social q-py-sm"
+        icon="code"
+        label="Continue with GitHub"
+        :loading="oauthLoadingProvider === 'github'"
+        :disable="loading || !!oauthLoadingProvider"
+        @click="startSocialOAuth('github')"
+      />
 
-          <q-btn
-            outline
-            dark
-            no-caps
-            class="full-width btn-social q-py-sm"
-            icon="code"
-            label="Continue with GitHub"
-            :loading="oauthLoadingProvider === 'github'"
-            :disable="loading || !!oauthLoadingProvider"
-            @click="startSocialOAuth('github')"
-          />
+      <div class="text-caption text-grey-5 text-center q-pt-xs">
+        Accounts are provisioned automatically on your first Google or GitHub sign-in.
+      </div>
 
-          <div class="text-caption text-grey-5 text-center q-pt-xs">
-            Manual username/password login is disabled. Use Google or GitHub OAuth.
-          </div>
-
-          <div class="row justify-end q-mt-xs">
-            <q-btn
-              flat
-              dense
-              no-caps
-              size="sm"
-              color="grey-5"
-              icon="settings"
-              label="OAuth Client Settings"
-              @click="openOAuthSettings()"
-            />
-          </div>
-        </div>
-      </q-tab-panel>
-
-      <!-- REGISTER PANEL -->
-      <q-tab-panel name="register" class="q-pa-none">
-        <div class="text-h5 text-weight-bold text-white q-mb-xs"
-          >Create account</div
-        >
-        <div class="text-caption text-grey-4 q-mb-lg">
-          Accounts are provisioned automatically on your first Google or GitHub sign-in.
-        </div>
-
-        <div class="q-gutter-y-md">
-          <q-btn
-            outline
-            dark
-            no-caps
-            class="full-width btn-social q-py-sm"
-            icon="g_mobiledata"
-            label="Sign up with Google"
-            :loading="oauthLoadingProvider === 'google'"
-            :disable="loading || !!oauthLoadingProvider"
-            @click="startSocialOAuth('google')"
-          />
-
-          <q-btn
-            outline
-            dark
-            no-caps
-            class="full-width btn-social q-py-sm"
-            icon="code"
-            label="Sign up with GitHub"
-            :loading="oauthLoadingProvider === 'github'"
-            :disable="loading || !!oauthLoadingProvider"
-            @click="startSocialOAuth('github')"
-          />
-
-          <div class="text-caption text-grey-5 text-center q-pt-xs">
-            Manual registration is disabled. Sign up seamlessly via Google or GitHub.
-          </div>
-
-          <div class="row justify-end q-mt-xs">
-            <q-btn
-              flat
-              dense
-              no-caps
-              size="sm"
-              color="grey-5"
-              icon="settings"
-              label="OAuth Client Settings"
-              @click="openOAuthSettings()"
-            />
-          </div>
-        </div>
-      </q-tab-panel>
-    </q-tab-panels>
+      <div class="row justify-end q-mt-xs">
+        <q-btn
+          flat
+          dense
+          no-caps
+          size="sm"
+          color="grey-5"
+          icon="settings"
+          label="OAuth Client Settings"
+          @click="openOAuthSettings()"
+        />
+      </div>
+    </div>
 
     <!-- OAuth Client Settings Dialog -->
     <q-dialog v-model="showOAuthSettings" persistent>
@@ -239,7 +166,6 @@ const userRole = ref('')
 
 const router = useRouter()
 
-const tab = ref('login')
 const loading = ref(false)
 const oauthLoadingProvider = ref('')
 const showOAuthSettings = ref(false)
