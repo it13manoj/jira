@@ -2,7 +2,7 @@
   <div class="q-pa-md bg-grey-1 min-height-screen">
     <div class="max-width-container">
       <!-- TOP NAVIGATION / BACK BUTTON -->
-      <div class="row items-center q-mb-md">
+      <div class="row items-center justify-between q-mb-md">
         <q-btn
           outline
           color="primary"
@@ -13,6 +13,17 @@
         >
           <q-tooltip>Return to Task Board List</q-tooltip>
         </q-btn>
+
+        <q-btn
+          v-if="task.jiraIssueKey"
+          outline
+          color="info"
+          icon="sync"
+          label="Sync Comments with Jira"
+          class="bg-white"
+          :loading="syncingComments"
+          @click="syncJiraTaskComments(false)"
+        />
       </div>
 
       <div class="row q-col-gutter-md">
@@ -426,11 +437,13 @@ const teamMembers = ref([])
 const stageOptions = ref([])
 const selectedStageId = ref(null)
 const taskAttachments = ref([])
+const syncingComments = ref(false)
 
 const task = ref({
   id: null,
   projectId: null,
   assignToId: null,
+  jiraIssueKey: '',
   key: 'TASK',
   title: 'Loading task...',
   description: '',
@@ -475,7 +488,8 @@ const loadTaskDetails = async () => {
       id: tId,
       projectId: data.projects?.Id ?? data.projects?.id ?? activeProjectId.value,
       assignToId: data.assignTo?.id ?? data.assignTo?.Id ?? null,
-      key: `${projKey}-${tId}`,
+      jiraIssueKey: data.jiraIssueKey || '',
+      key: data.jiraIssueKey || `${projKey}-${tId}`,
       title: data.Summary || data.summary || 'Untitled Task',
       description: data.description || '',
       status: data.stages?.stagesName || 'Open',
@@ -618,12 +632,39 @@ const loadTeamMembers = async () => {
   }
 }
 
-onMounted(() => {
+const syncJiraTaskComments = async (silent = false) => {
+  if (!activeTaskId.value || !task.value.jiraIssueKey) return
+  syncingComments.value = true
+  try {
+    const { data } = await api.post(`/users/tasks/${activeTaskId.value}/sync-jira`)
+    await loadTaskComments()
+    if (!silent) {
+      Notify.create({
+        type: 'positive',
+        message: data?.message || 'Synced comments with Jira'
+      })
+    }
+  } catch (error) {
+    if (!silent) {
+      Notify.create({
+        type: 'negative',
+        message: error.response?.data?.message || 'Failed to sync Jira comments'
+      })
+    }
+  } finally {
+    syncingComments.value = false
+  }
+}
+
+onMounted(async () => {
   loadStages()
-  loadTaskDetails()
-  loadTaskComments()
   loadTaskImages()
   loadTeamMembers()
+  await loadTaskDetails()
+  await loadTaskComments()
+  if (task.value.jiraIssueKey) {
+    syncJiraTaskComments(true)
+  }
 })
 
 // Media & Attachment Handlers
