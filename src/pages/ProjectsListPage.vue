@@ -230,11 +230,11 @@
                   flat
                   dense
                   icon="visibility"
-                  :label="canManageProjects ? 'Details' : 'Tasks'"
-                  color="grey-4"
+                  label="Tasks"
+                  color="primary"
                   size="sm"
                   no-caps
-                  @click="canManageProjects ? viewProject(props.row.id) : router.push('/view/tasks')"
+                  @click="viewProjectTasks(props.row)"
                 />
                 <q-btn
                   v-if="canManageProjects && (props.row.syncedFromJira || props.row.jiraProjectId)"
@@ -393,16 +393,16 @@
 
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <!-- NEW: View Task Icon -->
+            <!-- NEW: View Task Icon (filtered to this project) -->
             <q-btn
               flat
               dense
               round
               icon="visibility"
               color="primary"
-              to="/view/tasks"
+              @click="viewProjectTasks(props.row)"
             >
-              <q-tooltip>View Tasks</q-tooltip>
+              <q-tooltip>View Project Tasks</q-tooltip>
             </q-btn>
 
             <q-btn
@@ -514,14 +514,19 @@
               >
                 <q-card
                   flat
-                  class="bg-slate-800 border-glass q-pa-xs rounded-card"
+                  class="bg-slate-800 border-glass q-pa-xs rounded-card cursor-pointer"
+                  @click="openTaskDetail(props.row.id, task.id)"
                 >
                   <q-card-section class="q-pa-xs">
                     <div class="row items-center justify-between no-wrap">
-                      <div
-                        class="text-weight-medium text-white text-caption ellipsis"
-                        >{{ task.title }}</div
-                      >
+                      <div class="ellipsis">
+                        <span class="text-caption text-primary text-weight-bold q-mr-xs">{{
+                          task.key
+                        }}</span>
+                        <span class="text-weight-medium text-white text-caption">{{
+                          task.title
+                        }}</span>
+                      </div>
                       <q-chip
                         size="xs"
                         :color="task.status === 'Done' ? 'positive' : 'amber-9'"
@@ -551,7 +556,7 @@
                         icon="delete"
                         size="xs"
                         color="grey-6"
-                        @click="removeTask(props.row.id, task.id)"
+                        @click.stop="removeTask(props.row.id, task.id)"
                       />
                     </div>
                   </q-card-section>
@@ -1227,6 +1232,10 @@ const submitJiraSync = async () => {
     })
     showJiraSyncModal.value = false
     await Promise.all([fetchProjects(), fetchStageOptions(), fetchPriorityOptions()])
+    const syncedId = getEntityId(data?.project)
+    if (syncedId) {
+      expandedRows.value = [syncedId]
+    }
   } catch (error) {
     Notify.create({
       type: 'negative',
@@ -1251,6 +1260,10 @@ const resyncProjectFromJira = async project => {
         `(${data?.syncedTasksCount ?? 0} issues synced)`
     })
     await Promise.all([fetchProjects(), fetchStageOptions(), fetchPriorityOptions()])
+    const syncedId = getEntityId(data?.project) || project.id
+    if (syncedId) {
+      expandedRows.value = [syncedId]
+    }
   } catch (error) {
     const msg =
       error.response?.data?.message ||
@@ -1399,6 +1412,15 @@ const removeTask = async (projectId, taskId) => {
   }
 }
 
+const viewProjectTasks = project => {
+  router.push({
+    path: '/view/tasks',
+    query: { projectId: project.id, project: project.name }
+  })
+}
+const openTaskDetail = (projectId, taskId) => {
+  router.push(`/project/${projectId}/view/tasks/${taskId}`)
+}
 const viewProject = id => router.push(`/projects/${id}/edit`)
 const editProject = id => router.push(`/projects/${id}/edit`)
 

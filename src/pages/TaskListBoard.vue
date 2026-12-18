@@ -148,7 +148,7 @@
               :class="{
                 'active-task-card': String(task.id) === String(activeTaskId)
               }"
-              @click="navigateToTask(task.id)"
+              @click="navigateToTask(task)"
             >
               <div class="row items-center justify-between q-mb-xs">
                 <span class="text-caption text-weight-bolder text-grey-8">{{
@@ -281,7 +281,7 @@
               color="primary"
               class="text-weight-bold"
               :label="props.row.key"
-              @click="navigateToTask(props.row.id)"
+              @click="navigateToTask(props.row)"
             />
           </q-td>
         </template>
@@ -331,7 +331,7 @@
               round
               icon="visibility"
               color="primary"
-              @click="navigateToTask(props.row.id)"
+              @click="navigateToTask(props.row)"
             >
               <q-tooltip>View Task Route</q-tooltip>
             </q-btn>
@@ -454,7 +454,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, useQuasar } from 'quasar'
 import { api } from '@/boot/axios'
@@ -476,11 +476,23 @@ const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
 
-const activeProjectId = computed(() => route.params.projectId || '1')
+const activeProjectId = computed(() => route.params.projectId || route.query.projectId || '1')
 const activeTaskId = computed(() => route.params.taskId || null)
 
 const viewMode = ref('board')
-const selectedProjectFilter = ref('All Projects')
+const selectedProjectFilter = ref(
+  typeof route.query.project === 'string' && route.query.project
+    ? route.query.project
+    : 'All Projects'
+)
+
+watch(
+  () => route.query.project,
+  val => {
+    selectedProjectFilter.value =
+      typeof val === 'string' && val ? val : 'All Projects'
+  }
+)
 
 // Modal State
 const showAddStageModal = ref(false)
@@ -508,6 +520,15 @@ const fetchDate = async () => {
       name: item.stagesName,
       color: resolveStageColor(item.stagesName)
     }))
+    const queryProjectId = route.query.projectId
+    if (queryProjectId && selectedProjectFilter.value === 'All Projects') {
+      const matchedTask = tasks.value.find(
+        t => t.projectId && String(t.projectId) === String(queryProjectId)
+      )
+      if (matchedTask?.project) {
+        selectedProjectFilter.value = matchedTask.project
+      }
+    }
   } catch (error) {
     console.error('Error fetching stages:', error)
     Notify.create({
@@ -525,6 +546,12 @@ const stageNames = computed(() => stages.value.map(s => s.name))
 
 const projectFilterOptions = computed(() => {
   const names = new Set(['All Projects'])
+  if (selectedProjectFilter.value && selectedProjectFilter.value !== 'All Projects') {
+    names.add(selectedProjectFilter.value)
+  }
+  for (const p of projectOptions.value) {
+    if (p.label) names.add(p.label)
+  }
   for (const t of tasks.value) {
     if (t.project && t.project !== 'N/A') names.add(t.project)
   }
@@ -592,6 +619,15 @@ const confirmAddStage = async () => {
     })
     showAddStageModal.value = false
     newStageInput.value = ''
+    const queryProjectId = route.query.projectId
+    if (queryProjectId && selectedProjectFilter.value === 'All Projects') {
+      const matchedTask = tasks.value.find(
+        t => t.projectId && String(t.projectId) === String(queryProjectId)
+      )
+      if (matchedTask?.project) {
+        selectedProjectFilter.value = matchedTask.project
+      }
+    }
   } catch (error) {
     Notify.create({
       type: 'negative',
@@ -617,8 +653,10 @@ const removeCustomStage = stageName => {
   Notify.create({ type: 'info', message: `Custom list "${stageName}" removed` })
 }
 
-const navigateToTask = taskId => {
-  const pId = activeProjectId.value || '1'
+const navigateToTask = taskOrId => {
+  const taskObj = typeof taskOrId === 'object' ? taskOrId : null
+  const taskId = taskObj ? taskObj.id : taskOrId
+  const pId = taskObj?.projectId || activeProjectId.value || '1'
   router.push(`/project/${pId}/view/tasks/${taskId}`)
 }
 
@@ -649,6 +687,15 @@ const changeTaskStage = async (task, newStage) => {
       type: 'positive',
       message: `${task.key} moved from "${oldStage}" to "${newStage.name}"`
     })
+    const queryProjectId = route.query.projectId
+    if (queryProjectId && selectedProjectFilter.value === 'All Projects') {
+      const matchedTask = tasks.value.find(
+        t => t.projectId && String(t.projectId) === String(queryProjectId)
+      )
+      if (matchedTask?.project) {
+        selectedProjectFilter.value = matchedTask.project
+      }
+    }
   } catch (error) {
     task.status = oldStage
     Notify.create({
@@ -704,7 +751,8 @@ const fetchTasksFromAPI = async () => {
 
       return {
         id: taskId,
-        key: `${projectKey}-${taskId}`, // Generates 'BPS-1'
+        key: task.jiraIssueKey || `${projectKey}-${taskId}`,
+        projectId: task.projects?.Id ?? task.projects?.id ?? null,
         project: task.projects?.projectName || 'N/A', // Extracts 'BPSC'
         title: task.Summary || task.description || 'No Summary', // Extracts 'test'
         assignToId: task.assignTo?.Id ?? task.assignTo?.id ?? null,
@@ -723,6 +771,15 @@ const fetchTasksFromAPI = async () => {
         storyPoint: task.storyPoint
       }
     })
+    const queryProjectId = route.query.projectId
+    if (queryProjectId && selectedProjectFilter.value === 'All Projects') {
+      const matchedTask = tasks.value.find(
+        t => t.projectId && String(t.projectId) === String(queryProjectId)
+      )
+      if (matchedTask?.project) {
+        selectedProjectFilter.value = matchedTask.project
+      }
+    }
   } catch (error) {
     console.error('Fetch tasks error:', error)
     Notify.create({
@@ -793,14 +850,27 @@ const loadCreateTaskOptions = async () => {
       label: p.priority,
       value: p.id ?? p.Id
     }))
+    const queryProjectId = route.query.projectId
+    if (queryProjectId && selectedProjectFilter.value === 'All Projects') {
+      const matchedTask = tasks.value.find(
+        t => t.projectId && String(t.projectId) === String(queryProjectId)
+      )
+      if (matchedTask?.project) {
+        selectedProjectFilter.value = matchedTask.project
+      }
+    }
   } catch (error) {
     console.warn('Could not preload task creation options:', error?.message)
   }
 }
 
 const openCreateTaskDialog = () => {
+  const matchedProj =
+    selectedProjectFilter.value && selectedProjectFilter.value !== 'All Projects'
+      ? projectOptions.value.find(p => p.label === selectedProjectFilter.value)
+      : null
   newBoardTask.value = {
-    projectId: projectOptions.value[0]?.value ?? null,
+    projectId: matchedProj?.value ?? projectOptions.value[0]?.value ?? null,
     summary: '',
     assignToId: developerOptions.value[0]?.value ?? null,
     stageId: stages.value[0]?.value ?? null,
@@ -838,6 +908,15 @@ const submitBoardTask = async () => {
     Notify.create({ type: 'positive', message: 'Task created successfully' })
     showCreateTaskModal.value = false
     await fetchTasksFromAPI()
+    const queryProjectId = route.query.projectId
+    if (queryProjectId && selectedProjectFilter.value === 'All Projects') {
+      const matchedTask = tasks.value.find(
+        t => t.projectId && String(t.projectId) === String(queryProjectId)
+      )
+      if (matchedTask?.project) {
+        selectedProjectFilter.value = matchedTask.project
+      }
+    }
   } catch (error) {
     Notify.create({
       type: 'negative',
