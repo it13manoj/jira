@@ -600,11 +600,13 @@ const loadTeamMembers = async () => {
     const { data } = await api.get('/users')
     const list = Array.isArray(data) ? data : []
     teamMembers.value = list.map(u => {
-      const roles = Array.isArray(u.roles)
-        ? u.roles
-            .map(r => (r?.name || '').replace(/^ROLE_/, ''))
-            .filter(r => r && r !== 'USERS' && r !== 'USER')
-        : []
+      const rawRoles = Array.isArray(u?.roles)
+        ? u.roles.map(r => (typeof r === 'string' ? r : r?.roleName || r?.name || ''))
+        : [u?.role?.roleName || u?.role?.name || (typeof u?.role === 'string' ? u.role : '')]
+      const roles = rawRoles
+        .filter(Boolean)
+        .map(r => r.replace(/^ROLE_/, ''))
+        .filter(r => r && r !== 'USERS' && r !== 'USER')
       const base = u.firstName || u.username || u.email
       return {
         label: roles.length ? `${base} (${roles.join(', ')})` : base,

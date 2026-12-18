@@ -762,19 +762,26 @@ const loadCreateTaskOptions = async () => {
     }))
 
     const users = Array.isArray(usersRes.data) ? usersRes.data : []
+    const getUserRoleNames = u => {
+      if (Array.isArray(u?.roles)) {
+        return u.roles
+          .map(r => (typeof r === 'string' ? r : r?.roleName || r?.name || ''))
+          .filter(Boolean)
+      }
+      const single = u?.role?.roleName || u?.role?.name || (typeof u?.role === 'string' ? u.role : '')
+      return single ? [single] : []
+    }
     const isDev = u => {
-      const roles = Array.isArray(u.roles)
-        ? u.roles.map(r => r?.name || '').join(' ')
-        : ''
+      const roles = getUserRoleNames(u).join(' ')
       return /DEVELOPER|ENGINEER|SEO|USER/i.test(roles) && !/ADMIN|MANAGER|HR|LEAD/i.test(roles)
     }
     developerOptions.value = users
       .slice()
       .sort((a, b) => (isDev(a) ? 0 : 1) - (isDev(b) ? 0 : 1))
       .map(u => {
-        const roles = Array.isArray(u.roles)
-          ? u.roles.map(r => (r?.name || '').replace(/^ROLE_/, '')).filter(r => r && r !== 'USERS' && r !== 'USER')
-          : []
+        const roles = getUserRoleNames(u)
+          .map(r => r.replace(/^ROLE_/, ''))
+          .filter(r => r && r !== 'USERS' && r !== 'USER')
         return {
           label: roles.length ? `${u.username} (${roles.join(', ')})` : u.username,
           value: u.id ?? u.Id

@@ -920,12 +920,16 @@ const fetchPriorityOptions = async () => {
   }
 }
 
-const getRoleList = user =>
-  Array.isArray(user?.roles)
-    ? user.roles.map(r => (typeof r === 'string' ? r : r?.name || '')).filter(Boolean)
-    : user?.role
-      ? [String(user.role)]
-      : []
+const getRoleList = user => {
+  if (Array.isArray(user?.roles)) {
+    return user.roles
+      .map(r => (typeof r === 'string' ? r : r?.roleName || r?.name || ''))
+      .filter(Boolean)
+  }
+  const singleRole =
+    user?.role?.roleName || user?.role?.name || (typeof user?.role === 'string' ? user.role : '')
+  return singleRole ? [singleRole] : []
+}
 
 const isDeveloperUser = user => {
   const joined = getRoleList(user).join(' ')

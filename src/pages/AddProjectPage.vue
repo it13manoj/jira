@@ -384,22 +384,21 @@ const templatesOptions = async () => {
   }
 }
 
-const isLeadUser = user => {
-  const roleNames = Array.isArray(user?.roles)
-    ? user.roles.map(r => (typeof r === 'string' ? r : r?.name || '')).join(' ')
-    : String(user?.role || '')
-  return /LEAD/i.test(roleNames)
+const extractUserRoleNames = user => {
+  if (Array.isArray(user?.roles)) {
+    return user.roles
+      .map(r => (typeof r === 'string' ? r : r?.roleName || r?.name || ''))
+      .filter(Boolean)
+  }
+  const singleRole =
+    user?.role?.roleName || user?.role?.name || (typeof user?.role === 'string' ? user.role : '')
+  return singleRole ? [singleRole] : []
 }
 
+const isLeadUser = user => /LEAD/i.test(extractUserRoleNames(user).join(' '))
+
 const formatUserRoleLabel = user => {
-  const roles = Array.isArray(user?.roles)
-    ? user.roles
-        .map(r => (typeof r === 'string' ? r : r?.name || ''))
-        .filter(Boolean)
-    : user?.role
-      ? [String(user.role)]
-      : []
-  const cleaned = roles
+  const cleaned = extractUserRoleNames(user)
     .map(r => r.replace(/^ROLE_/, ''))
     .filter(r => r && r !== 'USERS' && r !== 'USER')
   return cleaned.length > 0 ? `${user.username} (${cleaned.join(', ')})` : user.username
