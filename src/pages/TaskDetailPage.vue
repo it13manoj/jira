@@ -68,6 +68,20 @@
             <!-- Add New Comment Box (Jira Rich Style) -->
             <q-card flat bordered class="q-mb-lg bg-grey-1">
               <q-card-section class="q-pa-sm">
+                <!-- Preview Reply Target -->
+                <div v-if="newComment.replyToAuthorName" class="q-mt-xs q-mb-xs">
+                  <q-chip
+                    removable
+                    dense
+                    color="indigo-1"
+                    text-color="indigo-9"
+                    icon="reply"
+                    @remove="clearReplyTarget"
+                  >
+                    Replying to {{ newComment.replyToAuthorName }}
+                  </q-chip>
+                </div>
+
                 <q-input
                   v-model="newComment.text"
                   type="textarea"
@@ -207,10 +221,16 @@
                 v-for="comment in task.comments"
                 :key="comment.id"
                 class="row q-col-gutter-x-sm"
+                :class="{ 'q-ml-lg': comment.replyToAuthorName || comment.parentCommentId }"
               >
                 <div class="col-auto">
                   <q-avatar color="primary" text-color="white" size="36px">
-                    {{ comment.author.charAt(0) }}
+                    <img
+                      v-if="comment.authorAvatar"
+                      :src="comment.authorAvatar"
+                      :alt="comment.author"
+                    />
+                    <span v-else>{{ comment.author.charAt(0) }}</span>
                   </q-avatar>
                 </div>
 
@@ -218,12 +238,35 @@
                   <q-card flat bordered class="bg-white">
                     <q-card-section class="q-pa-sm">
                       <div class="row items-center justify-between q-mb-xs">
-                        <span class="text-weight-bold text-caption text-grey-9">
-                          {{ comment.author }}
-                        </span>
-                        <span class="text-caption text-grey-6">
-                          {{ comment.timestamp }}
-                        </span>
+                        <div class="row items-center q-gutter-x-xs">
+                          <span class="text-weight-bold text-caption text-grey-9">
+                            {{ comment.author }}
+                          </span>
+                          <q-badge
+                            v-if="comment.replyToAuthorName"
+                            color="indigo-1"
+                            text-color="indigo-9"
+                            class="text-caption"
+                          >
+                            <q-icon name="reply" size="12px" class="q-mr-xs" />
+                            Reply to {{ comment.replyToAuthorName }}
+                          </q-badge>
+                        </div>
+                        <div class="row items-center q-gutter-x-xs">
+                          <span class="text-caption text-grey-6">
+                            {{ comment.timestamp }}
+                          </span>
+                          <q-btn
+                            flat
+                            dense
+                            no-caps
+                            size="xs"
+                            icon="reply"
+                            label="Reply"
+                            color="primary"
+                            @click="startReply(comment)"
+                          />
+                        </div>
                       </div>
 
                       <!-- Comment Body -->
@@ -457,8 +500,20 @@ const task = ref({
 const newComment = ref({
   text: '',
   imagePreview: null,
-  link: ''
+  link: '',
+  parentCommentId: null,
+  replyToAuthorName: ''
 })
+
+const startReply = comment => {
+  newComment.value.parentCommentId = comment.id
+  newComment.value.replyToAuthorName = comment.author
+}
+
+const clearReplyTarget = () => {
+  newComment.value.parentCommentId = null
+  newComment.value.replyToAuthorName = ''
+}
 
 const getStatusColor = status => {
   switch (status) {
@@ -595,10 +650,14 @@ const loadTaskComments = async () => {
       .map(c => ({
         id: c.Id ?? c.id,
         author:
+          c.authorName ||
           c.createdBy?.firstName ||
           c.createdBy?.username ||
           c.createdBy?.email ||
           'Team Member',
+        authorAvatar: c.authorAvatarUrl || c.createdBy?.avatarUrl || '',
+        parentCommentId: c.parentCommentId ?? null,
+        replyToAuthorName: c.replyToAuthorName || '',
         text: c.statements || '',
         timestamp: c.createdAt ? new Date(c.createdAt).toLocaleString() : '',
         image: null,
@@ -721,6 +780,8 @@ const addComment = async () => {
         statements: statementText,
         tasks: taskRef,
         projects: projectRef,
+        parentCommentId: newComment.value.parentCommentId || null,
+        replyToAuthorName: newComment.value.replyToAuthorName || null,
         status: true
       })
     }
@@ -735,7 +796,13 @@ const addComment = async () => {
     }
 
     const hasImage = Boolean(newComment.value.imagePreview)
-    newComment.value = { text: '', imagePreview: null, link: '' }
+    newComment.value = {
+      text: '',
+      imagePreview: null,
+      link: '',
+      parentCommentId: null,
+      replyToAuthorName: ''
+    }
     await Promise.all([
       loadTaskComments(),
       hasImage ? loadTaskImages() : Promise.resolve()

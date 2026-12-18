@@ -166,7 +166,12 @@
                     text-color="white"
                     class="text-weight-bold"
                   >
-                    {{ props.row.key }}
+                    <img
+                      v-if="props.row.avatarUrl"
+                      :src="props.row.avatarUrl"
+                      :alt="props.row.name"
+                    />
+                    <span v-else>{{ props.row.key }}</span>
                   </q-avatar>
                   <div>
                     <div class="row items-center q-gutter-x-xs">
@@ -299,7 +304,12 @@
                 text-color="white"
                 class="text-weight-bold"
               >
-                {{ props.row.key }}
+                <img
+                  v-if="props.row.avatarUrl"
+                  :src="props.row.avatarUrl"
+                  :alt="props.row.name"
+                />
+                <span v-else>{{ props.row.key }}</span>
               </q-avatar>
               <div>
                 <div class="row items-center q-gutter-x-xs">
@@ -346,7 +356,12 @@
                   text-color="white"
                   class="overlapping-avatar"
                 >
-                  {{ task.assignee.charAt(0) }}
+                  <img
+                    v-if="task.assigneeAvatar"
+                    :src="task.assigneeAvatar"
+                    :alt="task.assignee"
+                  />
+                  <span v-else>{{ task.assignee.charAt(0) }}</span>
                   <q-tooltip
                     >{{ task.title }} (Assigned: {{ task.assignee }})</q-tooltip
                   >
@@ -544,8 +559,14 @@
                           size="16px"
                           color="indigo"
                           text-color="white"
-                          >{{ task.assignee.charAt(0) }}</q-avatar
                         >
+                          <img
+                            v-if="task.assigneeAvatar"
+                            :src="task.assigneeAvatar"
+                            :alt="task.assignee"
+                          />
+                          <span v-else>{{ task.assignee.charAt(0) }}</span>
+                        </q-avatar>
                         <span>{{ task.assignee }}</span>
                       </div>
                       <q-btn
@@ -1002,6 +1023,7 @@ const fetchProjects = async () => {
         id: tId,
         key: task.jiraIssueKey || `${task.projects?.projectKey || 'TASK'}-${tId}`,
         title: task.Summary ?? task.summary ?? task.title ?? 'Untitled task',
+        assigneeAvatar: task.assignTo?.avatarUrl || '',
         assignee:
           task.assignTo?.username ||
           `${task.assignTo?.firstName || ''} ${task.assignTo?.lastName || ''}`.trim() ||
@@ -1023,6 +1045,7 @@ const fetchProjects = async () => {
         id: projectId,
         key: item.projectKey || 'N/A',
         name: item.projectName || 'Untitled Project',
+        avatarUrl: item.avatarUrl || item.leads?.avatarUrl || '',
         jiraProjectId: item.jiraProjectId || '',
         jiraSiteUrl: item.jiraSiteUrl || '',
         syncedFromJira: Boolean(item.syncedFromJira),

@@ -173,7 +173,12 @@
               >
                 <div class="row items-center q-gutter-x-xs">
                   <q-avatar size="20px" color="primary" text-color="white">
-                    {{ task.assignee.charAt(0) }}
+                    <img
+                      v-if="task.assigneeAvatar"
+                      :src="task.assigneeAvatar"
+                      :alt="task.assignee"
+                    />
+                    <span v-else>{{ task.assignee.charAt(0) }}</span>
                   </q-avatar>
                   <span class="ellipsis max-width-name">{{
                     task.assignee
@@ -756,6 +761,7 @@ const fetchTasksFromAPI = async () => {
         project: task.projects?.projectName || 'N/A', // Extracts 'BPSC'
         title: task.Summary || task.description || 'No Summary', // Extracts 'test'
         assignToId: task.assignTo?.Id ?? task.assignTo?.id ?? null,
+        assigneeAvatar: task.assignTo?.avatarUrl || '',
         assignee:
           task.assignTo?.username || // Extracts 'newadmin'
           `${task.assignTo?.firstName || ''} ${task.assignTo?.lastName || ''}`.trim() ||
