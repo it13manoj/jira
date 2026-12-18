@@ -384,11 +384,37 @@ const templatesOptions = async () => {
   }
 }
 
+const isLeadUser = user => {
+  const roleNames = Array.isArray(user?.roles)
+    ? user.roles.map(r => (typeof r === 'string' ? r : r?.name || '')).join(' ')
+    : String(user?.role || '')
+  return /LEAD/i.test(roleNames)
+}
+
+const formatUserRoleLabel = user => {
+  const roles = Array.isArray(user?.roles)
+    ? user.roles
+        .map(r => (typeof r === 'string' ? r : r?.name || ''))
+        .filter(Boolean)
+    : user?.role
+      ? [String(user.role)]
+      : []
+  const cleaned = roles
+    .map(r => r.replace(/^ROLE_/, ''))
+    .filter(r => r && r !== 'USERS' && r !== 'USER')
+  return cleaned.length > 0 ? `${user.username} (${cleaned.join(', ')})` : user.username
+}
+
 const leadsOptions = async () => {
   try {
     const { data } = await api.get('/users')
-    userOptions.value = getItems(data).map(lead =>
-      toOption(lead, item => item.username)
+    const users = getItems(data).slice().sort((a, b) => {
+      const aLead = isLeadUser(a) ? 0 : 1
+      const bLead = isLeadUser(b) ? 0 : 1
+      return aLead - bLead
+    })
+    userOptions.value = users.map(lead =>
+      toOption(lead, item => formatUserRoleLabel(item))
     )
   } catch (error) {
     console.error('Failed to fetch project leads:', error)

@@ -37,7 +37,17 @@
         class="col-12 col-md-auto row items-center justify-end q-gutter-x-sm"
       >
         <q-btn
-          v-if="canManageStages"
+          v-if="canManageTasks"
+          color="secondary"
+          icon="add_task"
+          :label="$q.screen.gt.xs ? 'Create Task' : 'Task'"
+          unelevated
+          class="col-grow col-sm-auto"
+          @click="openCreateTaskDialog"
+        />
+
+        <q-btn
+          v-if="canCreateStages"
           color="primary"
           icon="add"
           :label="$q.screen.gt.xs ? 'Add Custom List' : 'Add List'"
@@ -104,7 +114,7 @@
 
             <!-- Options dropdown to remove custom stage -->
             <q-btn
-              v-if="stage.isCustom"
+              v-if="stage.isCustom && canCreateStages"
               flat
               round
               dense
@@ -204,7 +214,7 @@
       </div>
 
       <!-- Quick Add New Column Placeholder Button -->
-      <div v-if="canManageStages" class="col-auto">
+      <div v-if="canCreateStages" class="col-auto">
         <q-btn
           outline
           color="primary"
@@ -360,6 +370,87 @@
       </q-card-actions>
     </q-card>
   </q-dialog>
+
+  <!-- Create & Assign Task Modal (Leads / Managers) -->
+  <q-dialog v-model="showCreateTaskModal" persistent>
+    <q-card style="width: 92vw; max-width: 520px">
+      <q-card-section class="row items-center justify-between">
+        <div class="text-h6">Create & Assign Task</div>
+        <q-btn flat round dense icon="close" v-close-popup />
+      </q-card-section>
+
+      <q-card-section class="q-pt-none q-gutter-y-sm">
+        <q-select
+          v-model="newBoardTask.projectId"
+          :options="projectOptions"
+          label="Project *"
+          dense
+          outlined
+          emit-value
+          map-options
+        />
+        <q-input
+          v-model="newBoardTask.summary"
+          dense
+          outlined
+          label="Task Summary *"
+          placeholder="e.g. Build REST API endpoint"
+        />
+        <div class="row q-col-gutter-sm">
+          <div class="col-12 col-sm-6">
+            <q-select
+              v-model="newBoardTask.assignToId"
+              :options="developerOptions"
+              label="Assign Developer *"
+              dense
+              outlined
+              emit-value
+              map-options
+            />
+          </div>
+          <div class="col-12 col-sm-6">
+            <q-select
+              v-model="newBoardTask.stageId"
+              :options="stageSelectOptions"
+              label="Initial Status / Stage *"
+              dense
+              outlined
+              emit-value
+              map-options
+            />
+          </div>
+        </div>
+        <q-select
+          v-model="newBoardTask.priorityId"
+          :options="priorityOptions"
+          label="Priority"
+          dense
+          outlined
+          emit-value
+          map-options
+        />
+        <q-input
+          v-model="newBoardTask.description"
+          type="textarea"
+          rows="2"
+          dense
+          outlined
+          label="Description"
+        />
+      </q-card-section>
+
+      <q-card-actions align="right">
+        <q-btn flat label="Cancel" v-close-popup />
+        <q-btn
+          color="primary"
+          label="Create Task"
+          unelevated
+          :loading="creatingTask"
+          @click="submitBoardTask"
+        />
+      </q-card-actions>
+    </q-card>
+  </q-dialog>
 </template>
 
 <script setup>
@@ -367,9 +458,14 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, useQuasar } from 'quasar'
 import { api } from '@/boot/axios'
-import { getCurrentUserId, hasManagementAccess } from '../utils/auth'
+import {
+  getCurrentUserId,
+  hasLeadAccess,
+  hasManagementAccess
+} from '../utils/auth'
 
-const canManageStages = computed(() => hasManagementAccess())
+const canCreateStages = computed(() => hasLeadAccess())
+const canManageTasks = computed(() => hasManagementAccess())
 const canMoveTask = task => {
   if (hasManagementAccess()) return true
   const currentUserId = getCurrentUserId()
@@ -390,13 +486,27 @@ const selectedProjectFilter = ref('All Projects')
 const showAddStageModal = ref(false)
 const newStageInput = ref('')
 
+const resolveStageColor = name => {
+  const lower = String(name || '').toLowerCase()
+  if (/done|complete|prod|closed/.test(lower)) return 'positive'
+  if (/progress|dev|active/.test(lower)) return 'warning'
+  if (/review|qa|test/.test(lower)) return 'deep-orange'
+  return 'blue-grey'
+}
+
 const stages = ref([])
+const stageSelectOptions = computed(() =>
+  stages.value.map(s => ({ label: s.name, value: s.value }))
+)
+
 const fetchDate = async () => {
   try {
     const stagesResponse = await api.get('/users/stage/get-stages')
-    stages.value = stagesResponse.data.map(item => ({
-      value: item.Id,
-      name: item.stagesName
+    const rawStages = Array.isArray(stagesResponse.data) ? stagesResponse.data : []
+    stages.value = rawStages.map(item => ({
+      value: item.id ?? item.Id,
+      name: item.stagesName,
+      color: resolveStageColor(item.stagesName)
     }))
   } catch (error) {
     console.error('Error fetching stages:', error)
@@ -445,6 +555,14 @@ const openAddStageDialog = () => {
 }
 
 const confirmAddStage = async () => {
+  if (!canCreateStages.value) {
+    Notify.create({
+      type: 'negative',
+      message: 'Only Team Leads can create workflow stages.'
+    })
+    return
+  }
+
   const trimmedName = newStageInput.value.trim()
 
   if (!trimmedName) {
@@ -462,22 +580,27 @@ const confirmAddStage = async () => {
     return
   }
 
-  stages.value.splice(stages.value.length - 1, 0, {
-    name: trimmedName,
-    color: 'teal',
-    isCustom: true
-  })
-  await api.post('/users/stage/create', {
-    stagesName: newStageInput.value.trim(),
-    types: true
-  })
-  Notify.create({
-    type: 'positive',
-    message: `Custom list "${trimmedName}" added successfully`
-  })
-
-  showAddStageModal.value = false
-  newStageInput.value = ''
+  try {
+    await api.post('/users/stage/create', {
+      stagesName: trimmedName,
+      types: true
+    })
+    await fetchDate()
+    Notify.create({
+      type: 'positive',
+      message: `Stage "${trimmedName}" created successfully`
+    })
+    showAddStageModal.value = false
+    newStageInput.value = ''
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Only Team Leads can create workflow stages.'
+    })
+  }
 }
 
 const removeCustomStage = stageName => {
@@ -517,7 +640,9 @@ const changeTaskStage = async (task, newStage) => {
   const oldStage = task.status
   try {
     await api.patch(`/users/tasks/change-stage/${task.id}`, {
-      Id: newStage.value
+      id: newStage.value,
+      Id: newStage.value,
+      stagesName: newStage.name
     })
     task.status = newStage.name
     Notify.create({
@@ -607,8 +732,121 @@ const fetchTasksFromAPI = async () => {
   }
 }
 
+const showCreateTaskModal = ref(false)
+const creatingTask = ref(false)
+const projectOptions = ref([])
+const developerOptions = ref([])
+const priorityOptions = ref([])
+const newBoardTask = ref({
+  projectId: null,
+  summary: '',
+  assignToId: null,
+  stageId: null,
+  priorityId: null,
+  description: ''
+})
+
+const loadCreateTaskOptions = async () => {
+  if (!canManageTasks.value) return
+  try {
+    const [projRes, usersRes, prioRes] = await Promise.all([
+      api.get('/users/projects/find'),
+      api.get('/users'),
+      api.get('/users/priority/find')
+    ])
+
+    const projs = Array.isArray(projRes.data) ? projRes.data : []
+    projectOptions.value = projs.map(p => ({
+      label: p.projectName || p.projectKey,
+      value: p.id ?? p.Id
+    }))
+
+    const users = Array.isArray(usersRes.data) ? usersRes.data : []
+    const isDev = u => {
+      const roles = Array.isArray(u.roles)
+        ? u.roles.map(r => r?.name || '').join(' ')
+        : ''
+      return /DEVELOPER|ENGINEER|SEO|USER/i.test(roles) && !/ADMIN|MANAGER|HR|LEAD/i.test(roles)
+    }
+    developerOptions.value = users
+      .slice()
+      .sort((a, b) => (isDev(a) ? 0 : 1) - (isDev(b) ? 0 : 1))
+      .map(u => {
+        const roles = Array.isArray(u.roles)
+          ? u.roles.map(r => (r?.name || '').replace(/^ROLE_/, '')).filter(r => r && r !== 'USERS' && r !== 'USER')
+          : []
+        return {
+          label: roles.length ? `${u.username} (${roles.join(', ')})` : u.username,
+          value: u.id ?? u.Id
+        }
+      })
+
+    const prios = Array.isArray(prioRes.data) ? prioRes.data : []
+    priorityOptions.value = prios.map(p => ({
+      label: p.priority,
+      value: p.id ?? p.Id
+    }))
+  } catch (error) {
+    console.warn('Could not preload task creation options:', error?.message)
+  }
+}
+
+const openCreateTaskDialog = () => {
+  newBoardTask.value = {
+    projectId: projectOptions.value[0]?.value ?? null,
+    summary: '',
+    assignToId: developerOptions.value[0]?.value ?? null,
+    stageId: stages.value[0]?.value ?? null,
+    priorityId: priorityOptions.value[0]?.value ?? null,
+    description: ''
+  }
+  showCreateTaskModal.value = true
+}
+
+const submitBoardTask = async () => {
+  if (!newBoardTask.value.projectId || !newBoardTask.value.summary?.trim()) {
+    Notify.create({
+      type: 'warning',
+      message: 'Project and summary are required'
+    })
+    return
+  }
+  creatingTask.value = true
+  try {
+    await api.post('/users/tasks/create', {
+      projects: { id: Number(newBoardTask.value.projectId), Id: Number(newBoardTask.value.projectId) },
+      stages: newBoardTask.value.stageId
+        ? { id: Number(newBoardTask.value.stageId), Id: Number(newBoardTask.value.stageId) }
+        : null,
+      assignTo: newBoardTask.value.assignToId
+        ? { id: Number(newBoardTask.value.assignToId), Id: Number(newBoardTask.value.assignToId) }
+        : null,
+      priority: newBoardTask.value.priorityId
+        ? { id: Number(newBoardTask.value.priorityId), Id: Number(newBoardTask.value.priorityId) }
+        : null,
+      Summary: newBoardTask.value.summary.trim(),
+      description: newBoardTask.value.description || '',
+      permissions: { id: 1, Id: 1 }
+    })
+    Notify.create({ type: 'positive', message: 'Task created successfully' })
+    showCreateTaskModal.value = false
+    await fetchTasksFromAPI()
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Failed to create task'
+    })
+  } finally {
+    creatingTask.value = false
+  }
+}
+
 onMounted(() => {
   fetchTasksFromAPI()
+  loadCreateTaskOptions()
 })
 </script>
 

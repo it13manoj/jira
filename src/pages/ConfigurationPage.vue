@@ -87,6 +87,7 @@
               >Workflow Stages</div
             >
             <q-btn
+              v-if="canCreateStages"
               class="btn-primary-gradient"
               icon="add"
               label="Add Stage"
@@ -421,9 +422,12 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { Notify, Dialog } from 'quasar'
 import { api } from '@/boot/axios'
+import { hasLeadAccess } from '../utils/auth'
+
+const canCreateStages = computed(() => hasLeadAccess())
 
 // State variables
 const activeTab = ref('permissions')
@@ -623,8 +627,8 @@ const openForm = (type, row) => {
   currentType.value = type
   isEdit.value = !!row
   formData.value = row
-    ? { ...row }
-    : { name: '', description: '', color: 'info', order: 1 }
+    ? { ...row, booleanValue: row.booleanValue ?? true }
+    : { name: '', description: '', color: 'info', order: 1, booleanValue: true }
   showDialog.value = true
 }
 
@@ -634,9 +638,16 @@ const saveForm = async () => {
       permissions: formData.value.name
     })
   } else if (currentType.value == 'Stage') {
+    if (!canCreateStages.value) {
+      Notify.create({
+        type: 'negative',
+        message: 'Only Team Leads can create workflow stages.'
+      })
+      return
+    }
     await api.post('/users/stage/create', {
       stagesName: formData.value.name,
-      types: formData.value.booleanValue
+      types: formData.value.booleanValue ?? true
     })
   } else if (currentType.value == 'Priority') {
     await api.post('/users/priority/create', { priority: formData.value.name })
@@ -654,7 +665,7 @@ const fetchDate = async () => {
   try {
     const response = await api.get('/users/permission/find')
     permissions.value = response.data.map(item => ({
-      id: item.Id,
+      id: item.id ?? item.Id,
       name: item.permissions,
       description: item.description || 'No description'
     }))
@@ -664,7 +675,7 @@ const fetchDate = async () => {
 
     const stagesResponse = await api.get('/users/stage/find')
     stages.value = stagesResponse.data.map(item => ({
-      id: item.Id,
+      id: item.id ?? item.Id,
       name: item.stagesName,
       color: item.color || '#0288D1',
       order: item.order || 1
@@ -674,7 +685,7 @@ const fetchDate = async () => {
 
     const prioritiesResponse = await api.get('/users/priority/find')
     priorities.value = prioritiesResponse.data.map(item => ({
-      id: item.Id,
+      id: item.id ?? item.Id,
       name: item.priority,
       color: item.color || 'info',
       level: item.level || 3

@@ -198,7 +198,7 @@
 
               <q-card-actions align="between">
                 <q-btn
-                  v-if="canManageProjects"
+                  v-if="canManageTasks"
                   flat
                   dense
                   icon="add"
@@ -212,11 +212,11 @@
                   flat
                   dense
                   icon="visibility"
-                  label="Details"
+                  :label="canManageProjects ? 'Details' : 'Tasks'"
                   color="grey-4"
                   size="sm"
                   no-caps
-                  @click="viewProject(props.row.id)"
+                  @click="canManageProjects ? viewProject(props.row.id) : router.push('/view/tasks')"
                 />
                 <q-btn
                   v-if="canManageProjects"
@@ -364,7 +364,7 @@
             </q-btn>
 
             <q-btn
-              v-if="canManageProjects"
+              v-if="canManageTasks"
               flat
               dense
               round
@@ -433,7 +433,7 @@
                 Tasks Breakdown for {{ props.row.name }}
               </div>
               <q-btn
-                v-if="canManageProjects"
+                v-if="canManageTasks"
                 size="sm"
                 outline
                 color="primary"
@@ -490,6 +490,7 @@
                         <span>{{ task.assignee }}</span>
                       </div>
                       <q-btn
+                        v-if="canManageTasks"
                         flat
                         round
                         dense
@@ -534,35 +535,20 @@
           class="q-pa-md q-gutter-y-md style-scrollbar"
           style="max-height: 75vh; overflow-y: auto"
         >
-          <!-- Issue Type & Priority -->
+          <!-- Initial Stage & Priority -->
           <div class="row q-col-gutter-sm">
             <div class="col-12 col-sm-6">
-              <div class="text-caption text-grey-4 q-mb-xs">Issue Type *</div>
+              <div class="text-caption text-grey-4 q-mb-xs">Initial Stage / Status *</div>
               <q-select
-                v-model="newTask.issueType"
-                :options="issueTypeOptions"
+                v-model="newTask.stageId"
+                :options="stageOptions.length ? stageOptions : issueTypeOptions"
                 dark
                 outlined
                 dense
                 emit-value
                 map-options
                 class="custom-field"
-              >
-                <template #option="scope">
-                  <q-item v-bind="scope.itemProps">
-                    <q-item-section avatar>
-                      <q-icon
-                        :name="scope.opt.icon"
-                        :color="scope.opt.color"
-                        size="18px"
-                      />
-                    </q-item-section>
-                    <q-item-section>
-                      <q-item-label>{{ scope.opt.label }}</q-item-label>
-                    </q-item-section>
-                  </q-item>
-                </template>
-              </q-select>
+              />
             </div>
 
             <div class="col-12 col-sm-6">
@@ -717,9 +703,14 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import { api } from '@/boot/axios'
-import { hasManagementAccess } from '../utils/auth'
+import {
+  getCurrentUserId,
+  hasManagerAccess,
+  hasManagementAccess
+} from '../utils/auth'
 
-const canManageProjects = computed(() => hasManagementAccess())
+const canManageProjects = computed(() => hasManagerAccess())
+const canManageTasks = computed(() => hasManagementAccess())
 
 const router = useRouter()
 const filter = ref('')
@@ -740,27 +731,11 @@ const categoryFilterOptions = computed(() =>
   )
 )
 
-const teamMembers = [
-  { label: 'John Doe (Backend)', value: 'John Doe' },
-  { label: 'Sarah Smith (Frontend)', value: 'Sarah Smith' },
-  { label: 'Alex Johnson (DevOps)', value: 'Alex Johnson' },
-  { label: 'Michael Brown (QA)', value: 'Michael Brown' }
-]
+const teamMembers = ref([])
 
-const issueTypeOptions = ref([
-  { label: 'Task', value: 'Task', icon: 'check_box', color: 'blue' },
-  { label: 'Bug', value: 'Bug', icon: 'bug_report', color: 'negative' },
-  { label: 'Story', value: 'Story', icon: 'bookmark', color: 'positive' },
-  { label: 'Epic', value: 'Epic', icon: 'flash_on', color: 'purple' }
-])
-
-const priorityOptions = [
-  { label: 'Highest', value: 'Highest' },
-  { label: 'High', value: 'High' },
-  { label: 'Medium', value: 'Medium' },
-  { label: 'Low', value: 'Low' },
-  { label: 'Lowest', value: 'Lowest' }
-]
+const issueTypeOptions = ref([])
+const stageOptions = ref([])
+const priorityOptions = ref([])
 
 const componentOptions = [
   { label: 'Frontend UI', value: 'Frontend UI' },
@@ -807,55 +782,81 @@ const columns = [
 // Project list state (initialized empty for API call)
 const projects = ref([])
 
-// Fetch and map projects from backend API
+const getEntityId = item => item?.Id ?? item?.id ?? item?.ID ?? null
+
+const isDoneStage = stageName =>
+  /done|complete|completed|production|closed|resolved/i.test(String(stageName || ''))
+
+// Fetch and map projects from backend API along with visible tasks
 const fetchProjects = async () => {
   loading.value = true
   try {
-    const response = await api.get('/users/projects/find')
-    const rawData = Array.isArray(response.data)
-      ? response.data
-      : response.data?.data
+    const [projectsRes, tasksRes] = await Promise.all([
+      api.get('/users/projects/find'),
+      api.get('/users/tasks/assign-to').catch(() => ({ data: [] }))
+    ])
+    const rawData = Array.isArray(projectsRes.data)
+      ? projectsRes.data
+      : projectsRes.data?.data
     if (!Array.isArray(rawData)) {
       throw new Error('The server returned an invalid project list')
     }
 
-    projects.value = rawData.map(item => ({
-      id: item.Id ?? item.id ?? item.ID,
-      key: item.projectKey || 'N/A',
-      name: item.projectName || 'Untitled Project',
-      template:
-        item.template?.templateName || item.template?.name || 'No template',
-      category: item.categories?.categoryName || 'Uncategorized',
-      lead:
-        item.leads?.username ||
-        (typeof item.assignee === 'string'
-          ? item.assignee
-          : item.assignee?.username) ||
-        'Unassigned',
-      progress: item.progress ?? 0,
-      status:
-        item.status ||
-        item.stages?.stagesName ||
-        item.stages?.name ||
-        (item.isCompleted ? 'Completed' : 'Active'),
-      tasks: Array.isArray(item.tasks)
-        ? item.tasks.map(task => ({
-            ...task,
-            id: task.Id ?? task.id,
-            title:
-              task.Summary ?? task.summary ?? task.title ?? 'Untitled task',
-            assignee: (() => {
-              const assignee =
-                task.assignTo?.username ??
-                task.assignee?.username ??
-                task.assignee ??
-                task.assignTo
-              return typeof assignee === 'string' ? assignee : 'Unassigned'
-            })(),
-            status: task.stages?.stagesName ?? task.status ?? 'To Do'
-          }))
-        : []
-    }))
+    const rawTasks = Array.isArray(tasksRes.data)
+      ? tasksRes.data
+      : tasksRes.data?.tasks || tasksRes.data?.data || []
+
+    const tasksByProject = new Map()
+    for (const task of rawTasks) {
+      const pid = getEntityId(task.projects)
+      if (!pid) continue
+      const key = String(pid)
+      if (!tasksByProject.has(key)) tasksByProject.set(key, [])
+      const tId = getEntityId(task)
+      tasksByProject.get(key).push({
+        ...task,
+        id: tId,
+        key: `${task.projects?.projectKey || 'TASK'}-${tId}`,
+        title: task.Summary ?? task.summary ?? task.title ?? 'Untitled task',
+        assignee:
+          task.assignTo?.username ||
+          `${task.assignTo?.firstName || ''} ${task.assignTo?.lastName || ''}`.trim() ||
+          'Unassigned',
+        status: task.stages?.stagesName ?? task.status ?? 'To Do'
+      })
+    }
+
+    projects.value = rawData.map(item => {
+      const projectId = getEntityId(item)
+      const mappedTasks = tasksByProject.get(String(projectId)) || []
+      const doneCount = mappedTasks.filter(t => isDoneStage(t.status)).length
+      const computedProgress =
+        mappedTasks.length > 0
+          ? Math.round((doneCount / mappedTasks.length) * 100)
+          : item.progress ?? 0
+
+      return {
+        id: projectId,
+        key: item.projectKey || 'N/A',
+        name: item.projectName || 'Untitled Project',
+        template:
+          item.template?.templateName || item.template?.name || 'No template',
+        category: item.categories?.categoryName || 'Uncategorized',
+        lead:
+          item.leads?.username ||
+          (typeof item.assignee === 'string'
+            ? item.assignee
+            : item.assignee?.username) ||
+          'Unassigned',
+        progress: computedProgress,
+        status:
+          item.status ||
+          item.stages?.stagesName ||
+          item.stages?.name ||
+          (item.isCompleted ? 'Completed' : 'Active'),
+        tasks: mappedTasks
+      }
+    })
   } catch (error) {
     console.error('Failed to load projects:', error)
     Notify.create({
@@ -872,39 +873,44 @@ onMounted(() => {
   fetchProjects()
 })
 
+const fetchStageOptions = async () => {
+  try {
+    const response = await api.get('/users/stage/get-stages')
+    const data = Array.isArray(response.data) ? response.data : []
+    stageOptions.value = data.map(s => ({
+      label: s.stagesName,
+      value: getEntityId(s)
+    }))
+  } catch (error) {
+    console.error('Failed to load workflow stages:', error)
+  }
+}
+
 const fetchIssueTypes = async () => {
   try {
     const response = await api.get('/users/stage/issue-types')
-    const issueTypesData = response.data || []
+    const issueTypesData = Array.isArray(response.data) ? response.data : []
 
     issueTypeOptions.value = issueTypesData.map(type => ({
       label: type.stagesName,
-      value: type.Id,
+      value: getEntityId(type),
       icon: type.icon || 'check_box',
       color: type.color || 'blue'
     }))
   } catch (error) {
     console.error('Failed to load issue types:', error)
-    Notify.create({
-      type: 'negative',
-      message: 'Failed to fetch issue types'
-    })
   }
 }
 
 const fetchPriorityOptions = async () => {
   try {
     const response = await api.get('/users/priority/find')
-    const priorityData = response.data || []
+    const priorityData = Array.isArray(response.data) ? response.data : []
 
-    priorityOptions.splice(
-      0,
-      priorityOptions.length,
-      ...priorityData.map(p => ({
-        label: p.priority,
-        value: p.Id
-      }))
-    )
+    priorityOptions.value = priorityData.map(p => ({
+      label: p.priority,
+      value: getEntityId(p)
+    }))
   } catch (error) {
     console.error('Failed to load priority options:', error)
     Notify.create({
@@ -914,19 +920,38 @@ const fetchPriorityOptions = async () => {
   }
 }
 
+const getRoleList = user =>
+  Array.isArray(user?.roles)
+    ? user.roles.map(r => (typeof r === 'string' ? r : r?.name || '')).filter(Boolean)
+    : user?.role
+      ? [String(user.role)]
+      : []
+
+const isDeveloperUser = user => {
+  const joined = getRoleList(user).join(' ')
+  return /DEVELOPER|ENGINEER|SEO|USER/i.test(joined) && !/ADMIN|MANAGER|HR|LEAD/i.test(joined)
+}
+
 const fetchAssigneeOptions = async () => {
   try {
     const response = await api.get('/users')
-    const assigneeData = response.data || []
+    const assigneeData = Array.isArray(response.data) ? response.data : []
 
-    teamMembers.splice(
-      0,
-      teamMembers.length,
-      ...assigneeData.map(a => ({
-        label: a.username,
-        value: a.Id
-      }))
-    )
+    const sorted = assigneeData.slice().sort((a, b) => {
+      const aDev = isDeveloperUser(a) ? 0 : 1
+      const bDev = isDeveloperUser(b) ? 0 : 1
+      return aDev - bDev
+    })
+
+    teamMembers.value = sorted.map(a => {
+      const roles = getRoleList(a)
+        .map(r => r.replace(/^ROLE_/, ''))
+        .filter(r => r && r !== 'USERS' && r !== 'USER')
+      return {
+        label: roles.length ? `${a.username} (${roles.join(', ')})` : a.username,
+        value: getEntityId(a)
+      }
+    })
   } catch (error) {
     console.error('Failed to load assignee options:', error)
     Notify.create({
@@ -937,6 +962,7 @@ const fetchAssigneeOptions = async () => {
 }
 
 onMounted(() => {
+  fetchStageOptions()
   fetchIssueTypes()
   fetchPriorityOptions()
   fetchAssigneeOptions()
@@ -985,12 +1011,17 @@ const getStatusColor = status => {
 
 const openAddTaskModal = project => {
   activeProject.value = project
+  const currentId = getCurrentUserId()
+  const matchedReporter = teamMembers.value.find(
+    m => currentId && String(m.value) === String(currentId)
+  )
   newTask.value = {
-    issueType: 'Task',
+    stageId:
+      stageOptions.value[0]?.value ?? issueTypeOptions.value[0]?.value ?? null,
     summary: '',
-    assignee: project.lead || 'John Doe',
-    reporter: 'John Doe',
-    priority: 'Medium',
+    assignee: teamMembers.value[0]?.value ?? null,
+    reporter: matchedReporter?.value ?? teamMembers.value[0]?.value ?? null,
+    priority: priorityOptions.value[0]?.value ?? null,
     component: 'Frontend UI',
     storyPoints: 3,
     dueDate: '',
@@ -998,61 +1029,70 @@ const openAddTaskModal = project => {
     description: ''
   }
 
-  console.log(project)
   showTaskModal.value = true
 }
 
 const submitTask = async () => {
-  if (!newTask.value.summary) {
+  if (!newTask.value.summary?.trim()) {
     Notify.create({ type: 'warning', message: 'Summary is required' })
     return
   }
 
-  const issueKey = `${activeProject.value.key}-${activeProject.value.tasks.length + 1}`
+  try {
+    const payload = {
+      projects: { Id: Number(activeProject.value.id), id: Number(activeProject.value.id) },
+      stages: newTask.value.stageId
+        ? { Id: Number(newTask.value.stageId), id: Number(newTask.value.stageId) }
+        : null,
+      Summary: newTask.value.summary.trim(),
+      assignTo: newTask.value.assignee
+        ? { Id: Number(newTask.value.assignee), id: Number(newTask.value.assignee) }
+        : null,
+      priority: newTask.value.priority
+        ? { Id: Number(newTask.value.priority), id: Number(newTask.value.priority) }
+        : null,
+      components: newTask.value.component,
+      storyPoint: Number(newTask.value.storyPoints) || 0,
+      dueDate: newTask.value.dueDate || null,
+      environment: newTask.value.environment,
+      description: newTask.value.description,
+      permissions: { Id: 1, id: 1 }
+    }
 
-  console.log(newTask.value)
+    const { data: created } = await api.post('/users/tasks/create', payload)
+    const createdId = getEntityId(created)
+    const issueKey = `${activeProject.value.key}-${createdId || activeProject.value.tasks.length + 1}`
 
-  activeProject.value.tasks.push({
-    id: Date.now(),
-    key: issueKey,
-    title: newTask.value.summary,
-    issueType: newTask.value.issueType,
-    assignee: newTask.value.assignee,
-    reporter: newTask.value.reporter,
-    priority: newTask.value.priority,
-    component: newTask.value.component,
-    storyPoints: newTask.value.storyPoints,
-    dueDate: newTask.value.dueDate,
-    status: 'To Do'
-  })
-
-  const response = await api.post('/users/tasks/create', {
-    projects: { Id: activeProject.value.id },
-    stages: { Id: newTask.value.issueType },
-    Summary: newTask.value.summary,
-    assignTo: { Id: newTask.value.assignee },
-    reporter: { Id: newTask.value.reporter },
-    priority: { Id: newTask.value.priority },
-    components: newTask.value.component,
-    storyPoint: newTask.value.storyPoints,
-    dueDate: newTask.value.dueDate,
-    environment: newTask.value.environment,
-    description: newTask.value.description,
-    permissions: { Id: 1 }
-  })
-
-  Notify.create({
-    type: 'positive',
-    message: `Issue ${issueKey} created and assigned to ${newTask.value.assignee}`
-  })
-  showTaskModal.value = false
+    Notify.create({
+      type: 'positive',
+      message: `Issue ${issueKey} created and assigned successfully`
+    })
+    showTaskModal.value = false
+    await fetchProjects()
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Failed to create task'
+    })
+  }
 }
 
-const removeTask = (projectId, taskId) => {
-  const project = projects.value.find(p => p.id === projectId)
-  if (project) {
-    project.tasks = project.tasks.filter(t => t.id !== taskId)
+const removeTask = async (projectId, taskId) => {
+  try {
+    await api.delete(`/users/tasks/delete/${taskId}`)
+    const project = projects.value.find(p => p.id === projectId)
+    if (project) {
+      project.tasks = project.tasks.filter(t => t.id !== taskId)
+    }
     Notify.create({ type: 'info', message: 'Task removed' })
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message: error.response?.data?.message || 'Failed to remove task'
+    })
   }
 }
 

@@ -86,6 +86,9 @@ function toggleLeftDrawer() {
 function handleLogout() {
   // 1. Clear stored tokens / session data
   localStorage.removeItem('token')
+  localStorage.removeItem('userId')
+  localStorage.removeItem('user_id')
+  localStorage.removeItem('role')
   sessionStorage.clear()
 
   // 2. Display a success feedback notification
@@ -96,7 +99,7 @@ function handleLogout() {
   })
 
   // 3. Redirect to login page
-  router.push('/login')
+  router.push('/')
 }
 </script>
 

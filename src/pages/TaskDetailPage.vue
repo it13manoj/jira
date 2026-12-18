@@ -250,21 +250,56 @@
                   </q-card>
                 </div>
               </div>
+              <!-- Attachments Gallery -->
+              <div v-if="taskAttachments.length > 0">
+                <div class="text-caption text-grey-7 q-mb-xs">
+                  Attachments ({{ taskAttachments.length }})
+                </div>
+                <div class="row q-col-gutter-xs">
+                  <div
+                    v-for="att in taskAttachments"
+                    :key="att.id"
+                    class="col-6"
+                  >
+                    <q-img
+                      :src="att.imageUrl"
+                      class="rounded-borders border-grey"
+                      style="height: 80px; object-fit: cover"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </q-card>
         </div>
 
-        <!-- RIGHT COLUMN: Task Attributes (Assignee, Reporter, Priority) -->
+        <!-- RIGHT COLUMN: Task Attributes (Status, Assignee, Reporter, Priority) -->
         <div class="col-12 col-md-4">
           <q-card flat bordered class="q-pa-md shadow-1 bg-white">
             <div class="text-subtitle1 text-bold q-mb-md">Details</div>
 
             <div class="q-gutter-y-md">
+              <!-- Status / Stage Selection (Developer can update on assigned tasks) -->
+              <div>
+                <div class="text-caption text-grey-7">Status / Stage</div>
+                <q-select
+                  v-model="selectedStageId"
+                  :options="stageOptions"
+                  :disable="!canUpdateTaskStatus"
+                  emit-value
+                  map-options
+                  dense
+                  outlined
+                  options-dense
+                  @update:model-value="onStageChange"
+                />
+              </div>
+
               <!-- Assignee Selection -->
               <div>
                 <div class="text-caption text-grey-7">Assignee</div>
                 <q-select
-                  v-model="task.assignee"
+                  v-model="task.assignToId"
                   :options="teamMembers"
                   :disable="!canManageTaskDetails"
                   emit-value
@@ -272,6 +307,7 @@
                   dense
                   outlined
                   options-dense
+                  @update:model-value="onAssigneeChange"
                 >
                   <template #option="scope">
                     <q-item v-bind="scope.itemProps">
@@ -319,6 +355,25 @@
                   options-dense
                 />
               </div>
+              <!-- Attachments Gallery -->
+              <div v-if="taskAttachments.length > 0">
+                <div class="text-caption text-grey-7 q-mb-xs">
+                  Attachments ({{ taskAttachments.length }})
+                </div>
+                <div class="row q-col-gutter-xs">
+                  <div
+                    v-for="att in taskAttachments"
+                    :key="att.id"
+                    class="col-6"
+                  >
+                    <q-img
+                      :src="att.imageUrl"
+                      class="rounded-borders border-grey"
+                      style="height: 80px; object-fit: cover"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </q-card>
         </div>
@@ -332,11 +387,20 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import { api } from '@/boot/axios'
-import { hasManagementAccess } from '../utils/auth'
+import { getCurrentUserId, hasManagementAccess } from '../utils/auth'
 
 const route = useRoute()
 const router = useRouter()
 const canManageTaskDetails = computed(() => hasManagementAccess())
+const canUpdateTaskStatus = computed(() => {
+  if (hasManagementAccess()) return true
+  const currentUserId = getCurrentUserId()
+  return Boolean(
+    currentUserId &&
+      task.value.assignToId &&
+      String(task.value.assignToId) === String(currentUserId)
+  )
+})
 
 // Get current projectId and taskId from route params (/project/:projectId/view/tasks/:taskId)
 const activeProjectId = computed(() => route.params.projectId || route.params.id || '1')
@@ -359,10 +423,14 @@ const fileInput = ref(null)
 const showMentionOptions = ref(false)
 
 const teamMembers = ref([])
+const stageOptions = ref([])
+const selectedStageId = ref(null)
+const taskAttachments = ref([])
 
 const task = ref({
   id: null,
   projectId: null,
+  assignToId: null,
   key: 'TASK',
   title: 'Loading task...',
   description: '',
@@ -401,10 +469,12 @@ const loadTaskDetails = async () => {
     const { data } = await api.get(`/users/tasks/${activeTaskId.value}`)
     const tId = data.Id ?? data.id ?? activeTaskId.value
     const projKey = data.projects?.projectKey || 'TASK'
+    selectedStageId.value = data.stages?.id ?? data.stages?.Id ?? null
     task.value = {
       ...task.value,
       id: tId,
       projectId: data.projects?.Id ?? data.projects?.id ?? activeProjectId.value,
+      assignToId: data.assignTo?.id ?? data.assignTo?.Id ?? null,
       key: `${projKey}-${tId}`,
       title: data.Summary || data.summary || 'Untitled Task',
       description: data.description || '',
@@ -415,6 +485,88 @@ const loadTaskDetails = async () => {
     }
   } catch (error) {
     console.warn('Could not load task details:', error?.message)
+  }
+}
+
+const loadStages = async () => {
+  try {
+    const { data } = await api.get('/users/stage/get-stages')
+    const list = Array.isArray(data) ? data : []
+    stageOptions.value = list.map(s => ({
+      label: s.stagesName,
+      value: s.id ?? s.Id
+    }))
+  } catch (error) {
+    console.warn('Could not load stages:', error?.message)
+  }
+}
+
+const loadTaskImages = async () => {
+  if (!activeTaskId.value) return
+  try {
+    const { data } = await api.get(`/users/images/task/${activeTaskId.value}`)
+    const list = Array.isArray(data) ? data : []
+    taskAttachments.value = list.map(img => ({
+      id: img.id ?? img.Id,
+      imageUrl: img.imageUrl
+    }))
+  } catch (error) {
+    console.warn('Could not load task attachments:', error?.message)
+  }
+}
+
+const onStageChange = async newStageId => {
+  if (!task.value.id || !newStageId) return
+  try {
+    const stageObj = stageOptions.value.find(
+      s => String(s.value) === String(newStageId)
+    )
+    await api.patch(`/users/tasks/change-stage/${task.value.id}`, {
+      id: newStageId,
+      Id: newStageId,
+      stagesName: stageObj?.label
+    })
+    task.value.status = stageObj?.label || task.value.status
+    Notify.create({
+      type: 'positive',
+      message: `Status updated to "${task.value.status}"`
+    })
+  } catch (error) {
+    await loadTaskDetails()
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'You do not have permission to update status'
+    })
+  }
+}
+
+const onAssigneeChange = async newUserId => {
+  if (!task.value.id || !newUserId) return
+  try {
+    await api.patch(`/users/tasks/${task.value.id}/assign`, {
+      id: newUserId,
+      Id: newUserId
+    })
+    const member = teamMembers.value.find(
+      m => String(m.value) === String(newUserId)
+    )
+    task.value.assignee = member?.label || task.value.assignee
+    Notify.create({
+      type: 'positive',
+      message: `Task assigned to ${task.value.assignee}`
+    })
+  } catch (error) {
+    await loadTaskDetails()
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Failed to reassign task'
+    })
   }
 }
 
@@ -447,18 +599,28 @@ const loadTeamMembers = async () => {
   try {
     const { data } = await api.get('/users')
     const list = Array.isArray(data) ? data : []
-    teamMembers.value = list.map(u => ({
-      label: u.firstName || u.username || u.email,
-      value: u.username || u.email
-    }))
+    teamMembers.value = list.map(u => {
+      const roles = Array.isArray(u.roles)
+        ? u.roles
+            .map(r => (r?.name || '').replace(/^ROLE_/, ''))
+            .filter(r => r && r !== 'USERS' && r !== 'USER')
+        : []
+      const base = u.firstName || u.username || u.email
+      return {
+        label: roles.length ? `${base} (${roles.join(', ')})` : base,
+        value: u.id ?? u.Id
+      }
+    })
   } catch {
     teamMembers.value = []
   }
 }
 
 onMounted(() => {
+  loadStages()
   loadTaskDetails()
   loadTaskComments()
+  loadTaskImages()
   loadTeamMembers()
 })
 
@@ -529,16 +691,12 @@ const addComment = async () => {
       })
     }
 
-    task.value.comments.unshift({
-      id: Date.now(),
-      author: localStorage.getItem('username') || 'You',
-      text: newComment.value.text,
-      timestamp: 'Just now',
-      image: newComment.value.imagePreview,
-      link: newComment.value.link
-    })
-
+    const hasImage = Boolean(newComment.value.imagePreview)
     newComment.value = { text: '', imagePreview: null, link: '' }
+    await Promise.all([
+      loadTaskComments(),
+      hasImage ? loadTaskImages() : Promise.resolve()
+    ])
     Notify.create({ type: 'positive', message: 'Saved successfully' })
   } catch (error) {
     Notify.create({

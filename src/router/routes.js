@@ -1,4 +1,4 @@
-import { ALL_USER_ROLES, MANAGEMENT_ROLES } from '../utils/auth'
+import { ALL_USER_ROLES, MANAGEMENT_ROLES, MANAGER_ROLES } from '../utils/auth'
 
 const routes = [
   {
@@ -30,12 +30,12 @@ const routes = [
       },
       {
         path: '/projects/create',
-        meta: { roles: MANAGEMENT_ROLES },
+        meta: { roles: MANAGER_ROLES },
         component: () => import('@/pages/AddProjectPage.vue')
       },
       {
         path: '/projects/:id/edit',
-        meta: { roles: MANAGEMENT_ROLES },
+        meta: { roles: MANAGER_ROLES },
         component: () => import('@/pages/AddProjectPage.vue')
       },
       {

@@ -58,14 +58,28 @@ export const INTEGRATION_ROLES = [
   'ROLE_MANAGER'
 ]
 
-export const MANAGEMENT_ROLES = [
-  ...INTEGRATION_ROLES,
+export const MANAGER_ROLES = [...INTEGRATION_ROLES]
+
+export const LEAD_ROLES = [
   'ROLE_TEMALEADS',
   'ROLE_WEBLEADS',
   'ROLE_SEOLEADS',
   'ROLE_SALESLEAD',
   'ROLE_TEAMLEAD',
   'ROLE_LEAD'
+]
+
+export const DEVELOPER_ROLES = [
+  'ROLE_DEVELOPER',
+  'ROLE_ENGINEER',
+  'ROLE_SEO',
+  'ROLE_USERS',
+  'ROLE_USER'
+]
+
+export const MANAGEMENT_ROLES = [
+  ...MANAGER_ROLES,
+  ...LEAD_ROLES
 ]
 
 export const ALL_USER_ROLES = [
@@ -93,8 +107,20 @@ export function hasIntegrationAccess() {
   return hasAnyRole(INTEGRATION_ROLES)
 }
 
+export function hasManagerAccess() {
+  return hasAnyRole(MANAGER_ROLES)
+}
+
+export function hasLeadAccess() {
+  return hasAnyRole(LEAD_ROLES)
+}
+
 export function hasManagementAccess() {
   return hasAnyRole(MANAGEMENT_ROLES)
+}
+
+export function isDeveloperOnly() {
+  return !hasManagementAccess() && !hasIntegrationAccess()
 }
 
 export function getCurrentUserId() {
