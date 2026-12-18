@@ -9,16 +9,26 @@
           directly.</p
         >
       </div>
-      <q-btn
-        v-if="canManageProjects"
-        color="primary"
-        icon="add"
-        label="Create Project"
-        to="/projects/create"
-        unelevated
-        class="rounded-btn text-weight-bold"
-        no-caps
-      />
+      <div v-if="canManageProjects" class="row items-center q-gutter-sm">
+        <q-btn
+          outline
+          color="info"
+          icon="cloud_sync"
+          label="Sync from Jira"
+          class="rounded-btn text-weight-bold"
+          no-caps
+          @click="openJiraSyncModal()"
+        />
+        <q-btn
+          color="primary"
+          icon="add"
+          label="Create Project"
+          to="/projects/create"
+          unelevated
+          class="rounded-btn text-weight-bold"
+          no-caps
+        />
+      </div>
     </div>
 
     <!-- Summary Cards -->
@@ -159,9 +169,17 @@
                     {{ props.row.key }}
                   </q-avatar>
                   <div>
-                    <div class="text-weight-bold text-white">{{
-                      props.row.name
-                    }}</div>
+                    <div class="row items-center q-gutter-x-xs">
+                      <span class="text-weight-bold text-white">{{
+                        props.row.name
+                      }}</span>
+                      <q-badge
+                        v-if="props.row.syncedFromJira"
+                        color="info"
+                        text-color="white"
+                        label="Jira"
+                      />
+                    </div>
                     <div class="text-caption text-grey-5">{{
                       props.row.category
                     }}</div>
@@ -219,6 +237,18 @@
                   @click="canManageProjects ? viewProject(props.row.id) : router.push('/view/tasks')"
                 />
                 <q-btn
+                  v-if="canManageProjects && (props.row.syncedFromJira || props.row.jiraProjectId)"
+                  flat
+                  dense
+                  icon="sync"
+                  label="Re-sync"
+                  color="info"
+                  size="sm"
+                  no-caps
+                  :loading="resyncingProjectId === props.row.id"
+                  @click="resyncProjectFromJira(props.row)"
+                />
+                <q-btn
                   v-if="canManageProjects"
                   flat
                   dense
@@ -272,9 +302,21 @@
                 {{ props.row.key }}
               </q-avatar>
               <div>
-                <div class="text-weight-medium text-white">{{
-                  props.row.name
-                }}</div>
+                <div class="row items-center q-gutter-x-xs">
+                  <span class="text-weight-medium text-white">{{
+                    props.row.name
+                  }}</span>
+                  <q-badge
+                    v-if="props.row.syncedFromJira"
+                    color="info"
+                    text-color="white"
+                    label="Jira"
+                  >
+                    <q-tooltip>
+                      Synced from Jira ID: {{ props.row.jiraProjectId || props.row.key }}
+                    </q-tooltip>
+                  </q-badge>
+                </div>
                 <div class="text-caption text-grey-5"
                   >{{ props.row.key }} • {{ props.row.template }}</div
                 >
@@ -373,6 +415,18 @@
               @click="openAddTaskModal(props.row)"
             >
               <q-tooltip>Add Issue</q-tooltip>
+            </q-btn>
+            <q-btn
+              v-if="canManageProjects && (props.row.syncedFromJira || props.row.jiraProjectId)"
+              flat
+              dense
+              round
+              icon="sync"
+              color="info"
+              :loading="resyncingProjectId === props.row.id"
+              @click="resyncProjectFromJira(props.row)"
+            >
+              <q-tooltip>Re-sync from Jira</q-tooltip>
             </q-btn>
             <q-btn
               v-if="canManageProjects"
@@ -695,6 +749,119 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+
+    <!-- Modal: Sync Project from Jira -->
+    <q-dialog v-model="showJiraSyncModal" persistent>
+      <q-card
+        class="bg-slate-800 text-white border-glass rounded-card"
+        style="width: 560px; max-width: 92vw"
+      >
+        <q-card-section class="row items-center justify-between border-b-glass">
+          <div class="row items-center q-gutter-x-sm">
+            <q-icon name="cloud_sync" color="info" size="24px" />
+            <div class="text-h6 text-weight-bold">Sync Project from Jira</div>
+          </div>
+          <q-btn flat round dense icon="close" v-close-popup color="grey-4" />
+        </q-card-section>
+
+        <q-card-section class="q-pa-md q-gutter-y-md">
+          <div class="text-caption text-grey-4">
+            Enter a Jira Project ID (e.g. <code>10001</code>) or Key (e.g. <code>PROJ</code>) to sync complete project details, statuses, and tasks into your project list.
+          </div>
+
+          <div class="row q-col-gutter-sm">
+            <div class="col-12 col-sm-6">
+              <div class="text-caption text-grey-4 q-mb-xs">Jira Project ID / Key *</div>
+              <q-input
+                v-model="jiraSyncForm.jiraProjectId"
+                dark
+                outlined
+                dense
+                placeholder="e.g. 10001 or SCRUM"
+                class="custom-field"
+              />
+            </div>
+            <div class="col-12 col-sm-6">
+              <div class="text-caption text-grey-4 q-mb-xs">Assign Team Lead (Optional)</div>
+              <q-select
+                v-model="jiraSyncForm.leadUserId"
+                :options="leadUserOptions"
+                dark
+                outlined
+                dense
+                clearable
+                emit-value
+                map-options
+                placeholder="Auto-match Jira lead"
+                class="custom-field"
+              />
+            </div>
+          </div>
+
+          <div class="row q-col-gutter-sm">
+            <div class="col-12 col-sm-6">
+              <div class="text-caption text-grey-4 q-mb-xs">Jira Site URL *</div>
+              <q-input
+                v-model="jiraSyncForm.jiraSiteUrl"
+                dark
+                outlined
+                dense
+                placeholder="https://your-company.atlassian.net"
+                class="custom-field"
+              />
+            </div>
+            <div class="col-12 col-sm-6">
+              <div class="text-caption text-grey-4 q-mb-xs">Atlassian Email</div>
+              <q-input
+                v-model="jiraSyncForm.jiraEmail"
+                dark
+                outlined
+                dense
+                type="email"
+                placeholder="manager@company.com"
+                class="custom-field"
+              />
+            </div>
+          </div>
+
+          <div>
+            <div class="text-caption text-grey-4 q-mb-xs">
+              Jira API Token
+              <span v-if="hasSavedJiraToken" class="text-positive q-ml-xs">
+                (Saved token available — leave blank to reuse)
+              </span>
+            </div>
+            <q-input
+              v-model="jiraSyncForm.jiraApiToken"
+              dark
+              outlined
+              dense
+              type="password"
+              :placeholder="
+                hasSavedJiraToken
+                  ? 'Leave blank to use saved Jira API token'
+                  : 'Paste Atlassian API token'
+              "
+              class="custom-field"
+            />
+          </div>
+        </q-card-section>
+
+        <q-card-actions align="right" class="q-pa-md border-t-glass">
+          <q-btn flat label="Cancel" v-close-popup color="grey-4" no-caps />
+          <q-btn
+            label="Sync Now"
+            icon="cloud_sync"
+            color="info"
+            class="rounded-btn"
+            unelevated
+            no-caps
+            :loading="syncingJira"
+            @click="submitJiraSync"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -717,6 +884,17 @@ const filter = ref('')
 const selectedCategory = ref('all')
 const expandedRows = ref([])
 const showTaskModal = ref(false)
+const showJiraSyncModal = ref(false)
+const syncingJira = ref(false)
+const resyncingProjectId = ref(null)
+const hasSavedJiraToken = ref(false)
+const jiraSyncForm = ref({
+  jiraProjectId: '',
+  jiraSiteUrl: '',
+  jiraEmail: '',
+  jiraApiToken: '',
+  leadUserId: null
+})
 const activeProject = ref(null)
 const loading = ref(false)
 
@@ -732,6 +910,7 @@ const categoryFilterOptions = computed(() =>
 )
 
 const teamMembers = ref([])
+const leadUserOptions = ref([])
 
 const issueTypeOptions = ref([])
 const stageOptions = ref([])
@@ -816,7 +995,7 @@ const fetchProjects = async () => {
       tasksByProject.get(key).push({
         ...task,
         id: tId,
-        key: `${task.projects?.projectKey || 'TASK'}-${tId}`,
+        key: task.jiraIssueKey || `${task.projects?.projectKey || 'TASK'}-${tId}`,
         title: task.Summary ?? task.summary ?? task.title ?? 'Untitled task',
         assignee:
           task.assignTo?.username ||
@@ -839,6 +1018,10 @@ const fetchProjects = async () => {
         id: projectId,
         key: item.projectKey || 'N/A',
         name: item.projectName || 'Untitled Project',
+        jiraProjectId: item.jiraProjectId || '',
+        jiraSiteUrl: item.jiraSiteUrl || '',
+        syncedFromJira: Boolean(item.syncedFromJira),
+        lastSyncedAt: item.lastSyncedAt || null,
         template:
           item.template?.templateName || item.template?.name || 'No template',
         category: item.categories?.categoryName || 'Uncategorized',
@@ -850,9 +1033,9 @@ const fetchProjects = async () => {
           'Unassigned',
         progress: computedProgress,
         status:
-          item.status ||
           item.stages?.stagesName ||
           item.stages?.name ||
+          (typeof item.status === 'string' ? item.status : null) ||
           (item.isCompleted ? 'Completed' : 'Active'),
         tasks: mappedTasks
       }
@@ -947,6 +1130,23 @@ const fetchAssigneeOptions = async () => {
       return aDev - bDev
     })
 
+    leadUserOptions.value = assigneeData
+      .slice()
+      .sort((a, b) => {
+        const aLead = /LEAD/i.test(getRoleList(a).join(' ')) ? 0 : 1
+        const bLead = /LEAD/i.test(getRoleList(b).join(' ')) ? 0 : 1
+        return aLead - bLead
+      })
+      .map(a => {
+        const roles = getRoleList(a)
+          .map(r => r.replace(/^ROLE_/, ''))
+          .filter(r => r && r !== 'USERS' && r !== 'USER')
+        return {
+          label: roles.length ? `${a.username} (${roles.join(', ')})` : a.username,
+          value: getEntityId(a)
+        }
+      })
+
     teamMembers.value = sorted.map(a => {
       const roles = getRoleList(a)
         .map(r => r.replace(/^ROLE_/, ''))
@@ -965,11 +1165,110 @@ const fetchAssigneeOptions = async () => {
   }
 }
 
+const fetchSavedJiraConfig = async () => {
+  if (!canManageProjects.value) return
+  try {
+    const { data } = await api.get('/users/projects/jira-config')
+    if (data?.jiraSiteUrl && !jiraSyncForm.value.jiraSiteUrl) {
+      jiraSyncForm.value.jiraSiteUrl = data.jiraSiteUrl
+    }
+    if (data?.jiraEmail && !jiraSyncForm.value.jiraEmail) {
+      jiraSyncForm.value.jiraEmail = data.jiraEmail
+    }
+    hasSavedJiraToken.value = Boolean(data?.hasApiToken)
+  } catch {
+    // Ignore if not configured yet
+  }
+}
+
+const openJiraSyncModal = (project = null) => {
+  jiraSyncForm.value = {
+    jiraProjectId: project?.jiraProjectId || project?.key || '',
+    jiraSiteUrl: project?.jiraSiteUrl || jiraSyncForm.value.jiraSiteUrl || '',
+    jiraEmail: jiraSyncForm.value.jiraEmail || '',
+    jiraApiToken: '',
+    leadUserId: null
+  }
+  showJiraSyncModal.value = true
+  fetchSavedJiraConfig()
+}
+
+const submitJiraSync = async () => {
+  if (!jiraSyncForm.value.jiraProjectId?.trim() || !jiraSyncForm.value.jiraSiteUrl?.trim()) {
+    Notify.create({
+      type: 'warning',
+      message: 'Jira Project ID/Key and Jira Site URL are required'
+    })
+    return
+  }
+  if (!hasSavedJiraToken.value && !jiraSyncForm.value.jiraApiToken?.trim()) {
+    Notify.create({
+      type: 'warning',
+      message: 'Jira API Token is required'
+    })
+    return
+  }
+
+  syncingJira.value = true
+  try {
+    const { data } = await api.post('/users/projects/sync-jira', {
+      jiraProjectId: jiraSyncForm.value.jiraProjectId.trim(),
+      jiraSiteUrl: jiraSyncForm.value.jiraSiteUrl.trim(),
+      jiraEmail: jiraSyncForm.value.jiraEmail.trim(),
+      jiraApiToken: jiraSyncForm.value.jiraApiToken.trim() || undefined,
+      leadUserId: jiraSyncForm.value.leadUserId || undefined
+    })
+
+    Notify.create({
+      type: 'positive',
+      message:
+        `${data?.message || 'Project synced from Jira'} ` +
+        `(${data?.syncedTasksCount ?? 0} issues synced)`
+    })
+    showJiraSyncModal.value = false
+    await Promise.all([fetchProjects(), fetchStageOptions(), fetchPriorityOptions()])
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Failed to sync project from Jira'
+    })
+  } finally {
+    syncingJira.value = false
+  }
+}
+
+const resyncProjectFromJira = async project => {
+  resyncingProjectId.value = project.id
+  try {
+    const { data } = await api.post(`/users/projects/${project.id}/sync-jira`, {})
+    Notify.create({
+      type: 'positive',
+      message:
+        `${data?.message || 'Re-synced project from Jira'} ` +
+        `(${data?.syncedTasksCount ?? 0} issues synced)`
+    })
+    await Promise.all([fetchProjects(), fetchStageOptions(), fetchPriorityOptions()])
+  } catch (error) {
+    const msg =
+      error.response?.data?.message ||
+      error.response?.data ||
+      'Failed to re-sync from Jira'
+    Notify.create({ type: 'warning', message: msg })
+    openJiraSyncModal(project)
+  } finally {
+    resyncingProjectId.value = null
+  }
+}
+
 onMounted(() => {
   fetchStageOptions()
   fetchIssueTypes()
   fetchPriorityOptions()
   fetchAssigneeOptions()
+  fetchSavedJiraConfig()
 })
 
 // Reactive Task Form aligned with Jira fields

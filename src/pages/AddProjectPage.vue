@@ -22,7 +22,142 @@
 
     <!-- Form Container Card -->
     <q-card class="bg-slate-800 border-glass rounded-card q-pa-md">
-      <q-form @submit.prevent="handleSubmit" class="q-gutter-y-md">
+      <div v-if="!isEditing" class="q-mb-md">
+        <q-btn-toggle
+          v-model="creationMode"
+          spread
+          no-caps
+          unelevated
+          toggle-color="primary"
+          color="slate-900"
+          text-color="grey-4"
+          class="rounded-btn border-glass"
+          :options="[
+            { label: 'Manual Project Setup', value: 'manual', icon: 'edit_note' },
+            { label: 'Sync from Jira Project ID', value: 'jira', icon: 'cloud_sync' }
+          ]"
+        />
+      </div>
+
+      <q-form
+        v-if="!isEditing && creationMode === 'jira'"
+        @submit.prevent="handleJiraSync"
+        class="q-gutter-y-md"
+      >
+        <div class="text-body2 text-grey-3">
+          Enter a Jira Project ID or Key to import its project metadata, workflow stages, lead, and issues directly into your project list.
+        </div>
+
+        <div class="row q-col-gutter-md">
+          <div class="col-12 col-md-6">
+            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+              Jira Project ID or Key <span class="text-negative">*</span>
+            </div>
+            <q-input
+              v-model="jiraSyncForm.jiraProjectId"
+              dark
+              outlined
+              dense
+              placeholder="e.g. 10001 or SCRUM"
+              :rules="[val => !!val?.trim() || 'Jira Project ID or Key is required']"
+              class="custom-field"
+            />
+          </div>
+
+          <div class="col-12 col-md-6">
+            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+              Assign Team Lead (Optional)
+            </div>
+            <q-select
+              v-model="jiraSyncForm.leadUserId"
+              :options="userOptions"
+              dark
+              outlined
+              dense
+              clearable
+              emit-value
+              map-options
+              placeholder="Auto-match Jira lead"
+              class="custom-field"
+            />
+          </div>
+        </div>
+
+        <div class="row q-col-gutter-md">
+          <div class="col-12 col-md-6">
+            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+              Jira Site URL <span class="text-negative">*</span>
+            </div>
+            <q-input
+              v-model="jiraSyncForm.jiraSiteUrl"
+              dark
+              outlined
+              dense
+              placeholder="https://your-company.atlassian.net"
+              :rules="[val => !!val?.trim() || 'Jira Site URL is required']"
+              class="custom-field"
+            />
+          </div>
+
+          <div class="col-12 col-md-6">
+            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+              Atlassian Email
+            </div>
+            <q-input
+              v-model="jiraSyncForm.jiraEmail"
+              dark
+              outlined
+              dense
+              type="email"
+              placeholder="manager@company.com"
+              class="custom-field"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+            Jira API Token
+            <span v-if="hasSavedJiraToken" class="text-positive q-ml-xs">
+              (Saved token available — leave blank to reuse)
+            </span>
+          </div>
+          <q-input
+            v-model="jiraSyncForm.jiraApiToken"
+            dark
+            outlined
+            dense
+            type="password"
+            :placeholder="
+              hasSavedJiraToken
+                ? 'Leave blank to use your saved Jira API token'
+                : 'Paste Atlassian API token'
+            "
+            :rules="[
+              val =>
+                hasSavedJiraToken ||
+                !!val?.trim() ||
+                'Jira API Token is required'
+            ]"
+            class="custom-field"
+          />
+        </div>
+
+        <div class="row justify-end q-gutter-x-sm q-mt-lg">
+          <q-btn flat dark label="Cancel" to="/projects" no-caps />
+          <q-btn
+            label="Sync Project from Jira"
+            icon="cloud_sync"
+            type="submit"
+            color="primary"
+            class="rounded-btn text-weight-bold"
+            unelevated
+            :loading="syncingJira"
+          />
+        </div>
+      </q-form>
+
+      <q-form v-else @submit.prevent="handleSubmit" class="q-gutter-y-md">
         <div class="row q-col-gutter-md">
           <!-- Project Name -->
           <div class="col-12 col-md-8">
@@ -289,7 +424,18 @@ import { api } from '@/boot/axios'
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
+const syncingJira = ref(false)
 const isEditing = computed(() => Boolean(route.params.id))
+const creationMode = ref(route.query.mode === 'jira' ? 'jira' : 'manual')
+const hasSavedJiraToken = ref(false)
+
+const jiraSyncForm = reactive({
+  jiraProjectId: '',
+  jiraSiteUrl: '',
+  jiraEmail: '',
+  jiraApiToken: '',
+  leadUserId: null
+})
 
 const permissions = ref([])
 const stages = ref([])
@@ -497,10 +643,55 @@ const loadProject = async () => {
   form.description = project.description ?? ''
 }
 
+const fetchSavedJiraConfig = async () => {
+  try {
+    const { data } = await api.get('/users/projects/jira-config')
+    if (data?.jiraSiteUrl) jiraSyncForm.jiraSiteUrl = data.jiraSiteUrl
+    if (data?.jiraEmail) jiraSyncForm.jiraEmail = data.jiraEmail
+    hasSavedJiraToken.value = Boolean(data?.hasApiToken)
+  } catch {
+    // Ignore when not configured yet
+  }
+}
+
+const handleJiraSync = async () => {
+  if (syncingJira.value) return
+  syncingJira.value = true
+  try {
+    const { data } = await api.post('/users/projects/sync-jira', {
+      jiraProjectId: jiraSyncForm.jiraProjectId.trim(),
+      jiraSiteUrl: jiraSyncForm.jiraSiteUrl.trim(),
+      jiraEmail: jiraSyncForm.jiraEmail.trim(),
+      jiraApiToken: jiraSyncForm.jiraApiToken.trim() || undefined,
+      leadUserId: jiraSyncForm.leadUserId || undefined
+    })
+
+    Notify.create({
+      type: 'positive',
+      message:
+        `${data?.message || 'Project synced from Jira'} ` +
+        `(${data?.syncedTasksCount ?? 0} issues synced)`,
+      position: 'top'
+    })
+    router.push('/projects')
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message:
+        error.response?.data?.message ||
+        error.response?.data ||
+        'Failed to sync project from Jira',
+      position: 'top'
+    })
+  } finally {
+    syncingJira.value = false
+  }
+}
+
 onMounted(async () => {
   loading.value = true
   try {
-    await fetchOptions()
+    await Promise.all([fetchOptions(), fetchSavedJiraConfig()])
     if (isEditing.value) await loadProject()
   } catch (error) {
     console.error('Failed to initialize project form:', error)
