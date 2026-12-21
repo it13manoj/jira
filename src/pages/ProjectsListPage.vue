@@ -211,6 +211,7 @@
 
               <q-card-section class="q-py-sm">
                 <div class="text-caption text-grey-4 q-mb-xs">
+                  Manager: <strong>{{ props.row.manager }}</strong> &bull;
                   Lead: <strong>{{ props.row.lead }}</strong>
                 </div>
                 <div
@@ -485,6 +486,12 @@
                       ><q-icon name="edit" size="18px"
                     /></q-item-section>
                     <q-item-section>Edit Details</q-item-section>
+                  </q-item>
+                  <q-item v-if="isAdminUser" clickable @click="openAssignManagerModal(props.row)">
+                    <q-item-section avatar
+                      ><q-icon name="supervisor_account" color="info" size="18px"
+                    /></q-item-section>
+                    <q-item-section>Assign Manager</q-item-section>
                   </q-item>
                   <q-separator dark />
                   <q-item
@@ -849,6 +856,21 @@
               />
             </div>
           </div>
+          <div v-if="isAdminUser" class="q-mt-sm">
+            <div class="text-caption text-grey-4 q-mb-xs">Assign Manager</div>
+            <q-select
+              v-model="jiraSyncForm.managerUserId"
+              :options="managerUserOptions"
+              dark
+              outlined
+              dense
+              clearable
+              emit-value
+              map-options
+              placeholder="Select Manager to show in their profile"
+              class="custom-field"
+            />
+          </div>
         </q-card-section>
 
         <q-card-actions align="right" class="q-pa-md border-t-glass">
@@ -950,6 +972,50 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+
+    <!-- Modal: Admin Assign Manager to Project -->
+    <q-dialog v-model="showAssignManagerModal" persistent>
+      <q-card
+        class="bg-slate-800 text-white border-glass rounded-card"
+        style="width: 440px; max-width: 92vw"
+      >
+        <q-card-section class="row items-center justify-between border-b-glass">
+          <div class="row items-center q-gutter-x-sm">
+            <q-icon name="supervisor_account" color="info" size="22px" />
+            <div class="text-h6 text-weight-bold">Assign Manager</div>
+          </div>
+          <q-btn flat round dense icon="close" v-close-popup color="grey-4" />
+        </q-card-section>
+        <q-card-section class="q-pa-md q-gutter-y-sm">
+          <div class="text-caption text-grey-4">
+            Project: <strong class="text-white">{{ assignManagerForm.projectName }}</strong>
+          </div>
+          <q-select
+            v-model="assignManagerForm.managerUserId"
+            :options="managerUserOptions"
+            dark
+            outlined
+            dense
+            emit-value
+            map-options
+            label="Select Manager *"
+            class="custom-field"
+          />
+        </q-card-section>
+        <q-card-actions align="right" class="q-pa-md border-t-glass">
+          <q-btn flat label="Cancel" v-close-popup color="grey-4" no-caps />
+          <q-btn
+            label="Assign Manager"
+            color="info"
+            class="rounded-btn"
+            unelevated
+            no-caps
+            :loading="assigningManager"
+            @click="submitAssignManager"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -961,9 +1027,11 @@ import { api } from '@/boot/axios'
 import {
   getCurrentUserId,
   hasManagerAccess,
-  hasManagementAccess
+  hasManagementAccess,
+  isAdmin
 } from '../utils/auth'
 
+const isAdminUser = computed(() => isAdmin())
 const canManageProjects = computed(() => hasManagerAccess())
 const canManageTasks = computed(() => hasManagementAccess())
 
@@ -986,7 +1054,15 @@ const jiraConfigForm = ref({
 })
 const jiraSyncForm = ref({
   jiraProjectId: '',
-  leadUserId: null
+  leadUserId: null,
+  managerUserId: null
+})
+const showAssignManagerModal = ref(false)
+const assigningManager = ref(false)
+const assignManagerForm = ref({
+  projectId: null,
+  projectName: '',
+  managerUserId: null
 })
 const activeProject = ref(null)
 const loading = ref(false)
@@ -1004,6 +1080,7 @@ const categoryFilterOptions = computed(() =>
 
 const teamMembers = ref([])
 const leadUserOptions = ref([])
+const managerUserOptions = ref([])
 
 const issueTypeOptions = ref([])
 const stageOptions = ref([])
@@ -1032,6 +1109,7 @@ const columns = [
     align: 'left',
     sortable: true
   },
+  { name: 'manager', label: 'Manager', field: 'manager', align: 'left' },
   { name: 'lead', label: 'Project Lead', field: 'lead', align: 'left' },
   { name: 'tasks', label: 'Assigned Tasks', field: 'tasks', align: 'left' },
   {
@@ -1120,6 +1198,11 @@ const fetchProjects = async () => {
         template:
           item.template?.templateName || item.template?.name || 'No template',
         category: item.categories?.categoryName || 'Uncategorized',
+        managerId: getEntityId(item.manager),
+        manager:
+          item.manager?.username ||
+          item.createdBy?.username ||
+          'Unassigned',
         lead:
           item.leads?.username ||
           (typeof item.assignee === 'string'
@@ -1251,6 +1334,19 @@ const fetchAssigneeOptions = async () => {
         value: getEntityId(a)
       }
     })
+
+    const managers = assigneeData.filter(u =>
+      /MANAGER|MANGER|HR/i.test(getRoleList(u).join(' '))
+    )
+    managerUserOptions.value = (managers.length ? managers : assigneeData).map(u => {
+      const roles = getRoleList(u)
+        .map(r => r.replace(/^ROLE_/, ''))
+        .filter(r => r && r !== 'USERS' && r !== 'USER')
+      return {
+        label: roles.length ? `${u.username} (${roles.join(', ')})` : u.username,
+        value: getEntityId(u)
+      }
+    })
   } catch (error) {
     console.error('Failed to load assignee options:', error)
     Notify.create({
@@ -1330,10 +1426,43 @@ const saveJiraConfig = async () => {
 const openJiraSyncModal = (project = null) => {
   jiraSyncForm.value = {
     jiraProjectId: project?.jiraProjectId || project?.key || '',
-    leadUserId: leadUserOptions.value[0]?.value ?? null
+    leadUserId: leadUserOptions.value[0]?.value ?? null,
+    managerUserId: project?.managerId ?? null
   }
   showJiraSyncModal.value = true
   fetchSavedJiraConfig()
+}
+
+const openAssignManagerModal = project => {
+  assignManagerForm.value = {
+    projectId: project.id,
+    projectName: project.name,
+    managerUserId: project.managerId ?? managerUserOptions.value[0]?.value ?? null
+  }
+  showAssignManagerModal.value = true
+}
+
+const submitAssignManager = async () => {
+  if (!assignManagerForm.value.projectId || !assignManagerForm.value.managerUserId) {
+    Notify.create({ type: 'warning', message: 'Please select a Manager' })
+    return
+  }
+  assigningManager.value = true
+  try {
+    await api.patch(`/users/projects/${assignManagerForm.value.projectId}/assign-manager`, {
+      managerId: assignManagerForm.value.managerUserId
+    })
+    Notify.create({ type: 'positive', message: 'Manager assigned to project' })
+    showAssignManagerModal.value = false
+    await fetchProjects()
+  } catch (error) {
+    Notify.create({
+      type: 'negative',
+      message: error.response?.data?.message || 'Failed to assign manager'
+    })
+  } finally {
+    assigningManager.value = false
+  }
 }
 
 const submitJiraSync = async () => {
@@ -1364,7 +1493,8 @@ const submitJiraSync = async () => {
   try {
     const { data } = await api.post('/users/projects/sync-jira', {
       jiraProjectId: jiraSyncForm.value.jiraProjectId.trim(),
-      leadUserId: jiraSyncForm.value.leadUserId
+      leadUserId: jiraSyncForm.value.leadUserId,
+      managerUserId: jiraSyncForm.value.managerUserId || undefined
     })
 
     Notify.create({

@@ -100,6 +100,26 @@
           </div>
         </div>
 
+        <div v-if="isAdminUser" class="row q-col-gutter-md">
+          <div class="col-12 col-md-6">
+            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+              Assign Manager
+            </div>
+            <q-select
+              v-model="jiraSyncForm.managerUserId"
+              :options="managerUserOptions"
+              dark
+              outlined
+              dense
+              clearable
+              emit-value
+              map-options
+              placeholder="Select Manager to show in their profile"
+              class="custom-field"
+            />
+          </div>
+        </div>
+
         <div class="row justify-end q-gutter-x-sm q-mt-lg">
           <q-btn flat dark label="Cancel" to="/projects" no-caps />
           <q-btn
@@ -248,6 +268,26 @@
               dense
               emit-value
               map-options
+              class="custom-field"
+            />
+          </div>
+        </div>
+
+        <div v-if="isAdminUser" class="row q-col-gutter-md">
+          <div class="col-12 col-md-6">
+            <div class="text-caption text-weight-medium text-grey-3 q-mb-xs">
+              Assign Manager
+            </div>
+            <q-select
+              v-model="form.manager"
+              :options="managerUserOptions"
+              dark
+              outlined
+              dense
+              clearable
+              emit-value
+              map-options
+              placeholder="Select Manager to show in their profile"
               class="custom-field"
             />
           </div>
@@ -446,6 +486,9 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notify } from 'quasar'
 import { api } from '@/boot/axios'
+import { isAdmin } from '../utils/auth'
+
+const isAdminUser = computed(() => isAdmin())
 
 const router = useRouter()
 const route = useRoute()
@@ -466,7 +509,8 @@ const jiraConfigForm = reactive({
 
 const jiraSyncForm = reactive({
   jiraProjectId: '',
-  leadUserId: null
+  leadUserId: null,
+  managerUserId: null
 })
 
 const permissions = ref([])
@@ -479,6 +523,7 @@ const form = reactive({
   type: '',
   template: '',
   lead: '',
+  manager: '',
   defaultAssignee: '',
   category: '',
   access: '',
@@ -524,6 +569,7 @@ const assigneeOptions = [
 ]
 
 const userOptions = ref([])
+const managerUserOptions = ref([])
 
 const getId = item => item?.Id ?? item?.id ?? item?.ID ?? ''
 const getItems = data => {
@@ -574,6 +620,7 @@ const extractUserRoleNames = user => {
 }
 
 const isLeadUser = user => /LEAD/i.test(extractUserRoleNames(user).join(' '))
+const isManagerUser = user => /MANAGER|MANGER|HR/i.test(extractUserRoleNames(user).join(' '))
 
 const formatUserRoleLabel = user => {
   const cleaned = extractUserRoleNames(user)
@@ -585,13 +632,18 @@ const formatUserRoleLabel = user => {
 const leadsOptions = async () => {
   try {
     const { data } = await api.get('/users')
-    const users = getItems(data).slice().sort((a, b) => {
+    const allUsers = getItems(data)
+    const users = allUsers.slice().sort((a, b) => {
       const aLead = isLeadUser(a) ? 0 : 1
       const bLead = isLeadUser(b) ? 0 : 1
       return aLead - bLead
     })
     userOptions.value = users.map(lead =>
       toOption(lead, item => formatUserRoleLabel(item))
+    )
+    const managers = allUsers.filter(isManagerUser)
+    managerUserOptions.value = (managers.length ? managers : allUsers).map(mgr =>
+      toOption(mgr, item => formatUserRoleLabel(item))
     )
   } catch (error) {
     console.error('Failed to fetch project leads:', error)
@@ -665,6 +717,7 @@ const loadProject = async () => {
   form.type = nestedId(project.projectTypes)
   form.template = nestedId(project.template)
   form.lead = nestedId(project.leads)
+  form.manager = nestedId(project.manager)
   form.defaultAssignee = project.assignee ?? ''
   form.category = nestedId(project.categories)
   const accessLevel = project.accessLevel ?? project.isRestricted
@@ -737,7 +790,8 @@ const handleJiraSync = async () => {
   try {
     const { data } = await api.post('/users/projects/sync-jira', {
       jiraProjectId: jiraSyncForm.jiraProjectId.trim(),
-      leadUserId: jiraSyncForm.leadUserId
+      leadUserId: jiraSyncForm.leadUserId,
+      managerUserId: jiraSyncForm.managerUserId || undefined
     })
 
     Notify.create({
@@ -791,6 +845,7 @@ const handleSubmit = async () => {
       projectTypes: relation(form.type),
       template: templateRelation(form.template),
       leads: relation(form.lead),
+      manager: isAdminUser.value ? relation(form.manager) : null,
       assignee: form.defaultAssignee,
       accessLevel: form.access,
       categories: relation(form.category),

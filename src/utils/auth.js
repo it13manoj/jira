@@ -48,6 +48,8 @@ export function getUserRole() {
   // 2. Fallback if 'role' is a plain string
   return payload.role || null
 }
+export const ADMIN_ROLES = ['ROLE_ADMIN', 'ADMIN']
+
 export const INTEGRATION_ROLES = [
   'ROLE_ADMIN',
   'ADMIN',
@@ -105,6 +107,10 @@ export function hasAnyRole(roles = []) {
 
 export function hasIntegrationAccess() {
   return hasAnyRole(INTEGRATION_ROLES)
+}
+
+export function isAdmin() {
+  return hasAnyRole(ADMIN_ROLES)
 }
 
 export function hasManagerAccess() {
