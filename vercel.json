@@ -5,7 +5,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self' https://173-212-235-87.sslip.io; connect-src 'self' https://173-212-235-87.sslip.io https://api.bitbucket.org https://api.github.com https://gitlab.com ws: wss:; img-src 'self' data: https:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
+          "value": "default-src 'self' https://173-212-235-87.sslip.io; connect-src 'self' https://173-212-235-87.sslip.io wss://173-212-235-87.sslip.io https://api.bitbucket.org https://api.github.com https://gitlab.com ws: wss:; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
         }
       ]
     }
