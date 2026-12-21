@@ -89,7 +89,8 @@
               outlined
               v-model="searchQuery"
               placeholder="Search projects, groups, people..."
-              class="bg-slate-900 rounded-borders"
+              input-style="color: #ffffff"
+              class="custom-field rounded-borders"
             >
               <template #append>
                 <q-icon name="search" size="18px" />
@@ -610,7 +611,8 @@
                 outlined
                 v-model="newMessage"
                 placeholder="Type a message..."
-                class="col bg-slate-900 rounded-borders"
+                input-style="color: #ffffff"
+                class="col custom-field rounded-borders"
                 @update:model-value="handleTypingInput"
                 @keydown.enter.exact.prevent="sendMessage"
               >
@@ -668,7 +670,7 @@
             emit-value
             map-options
             label="Select Team Member *"
-            class="bg-slate-900"
+            class="custom-field"
           />
         </q-card-section>
         <q-card-actions align="right" class="q-pa-md border-top">
@@ -693,6 +695,8 @@
             dense
             label="Group Name *"
             placeholder="e.g. Sprint 4 Backend Sync"
+            input-style="color: #ffffff"
+            class="custom-field"
           />
           <q-select
             v-model="groupForm.memberIds"
@@ -705,6 +709,7 @@
             emit-value
             map-options
             label="Select Group Members *"
+            class="custom-field"
           />
         </q-card-section>
         <q-card-actions align="right" class="q-pa-md border-top">
@@ -731,6 +736,7 @@
             emit-value
             map-options
             label="Select Member *"
+            class="custom-field"
           />
         </q-card-section>
         <q-card-actions align="right" class="q-pa-md border-top">
@@ -1846,13 +1852,27 @@ onBeforeUnmount(() => {
   min-height: 100vh;
 }
 .bg-slate-900 {
-  background-color: #0f172a;
+  background-color: #0f172a !important;
 }
 .bg-slate-800 {
-  background-color: #1e293b;
+  background-color: #1e293b !important;
 }
 .bg-slate-700 {
-  background-color: #334155;
+  background-color: #334155 !important;
+}
+.custom-field :deep(.q-field__control) {
+  background: #0f172a !important;
+  border-radius: 8px !important;
+}
+.custom-field :deep(.q-field__native),
+.custom-field :deep(.q-field__input) {
+  color: #ffffff !important;
+  caret-color: #ffffff !important;
+}
+.custom-field :deep(.q-field__native::placeholder),
+.custom-field :deep(.q-field__input::placeholder) {
+  color: #94a3b8 !important;
+  opacity: 1 !important;
 }
 .bg-slate-900-50 {
   background-color: rgba(15, 23, 42, 0.6);
